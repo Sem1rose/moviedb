@@ -76,8 +76,8 @@ pub(crate) struct MovieImages {
 }
 #[derive(Deserialize, Debug, Default, Clone)]
 pub struct IDs {
-    pub slug:  String,
     pub trakt: u64,
-    pub imdb:  String,
-    pub tmdb:  u64,
+    pub slug:  String,
+    pub imdb:  Option<String>,
+    pub tmdb:  Option<u64>,
 }

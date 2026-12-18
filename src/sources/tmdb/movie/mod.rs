@@ -79,7 +79,7 @@ pub fn get_user_watchlist(
             if results.iter().any(|x| x.is_err()) {
                 results.into_iter().find(|x| x.is_err()).unwrap()
             } else {
-                items.extend(results.into_iter().map(|x| x.unwrap()).flatten());
+                items.extend(results.into_iter().flat_map(|x| x.unwrap()));
 
                 Ok(items)
             }
@@ -129,8 +129,7 @@ pub fn get_movie_user_interaction(
         watchlist: x["watchlist"].as_bool().unwrap(),
         rating:    x["rated"]
             .as_object()
-            .map(|y| y["value"].as_number().unwrap().as_u64())
-            .flatten(),
+            .and_then(|y| y["value"].as_number().unwrap().as_u64()),
     })
 }
 
@@ -182,23 +181,18 @@ pub fn get_movie_certification(
         None,
         "TMDB: Error while getting certification",
     )
-    .map_err(Into::into)
-    .map(|x| {
+    .and_then(|x| {
         x.results
             .into_iter()
-            .filter(|y| y.iso_3166_1 == "US")
-            .nth(0)
-            .map(|y| {
+            .find(|y| y.iso_3166_1 == "US")
+            .and_then(|y| {
                 y.release_dates
                     .into_iter()
-                    .filter(|z| z.release_type == 3)
-                    .nth(0)
+                    .find(|z| z.release_type == 3)
                     .map(|z| z.certification)
             })
-            .flatten()
             .ok_or(anyhow!(""))
     })
-    .flatten()
 }
 
 pub fn get_movie_recommendations(
@@ -219,7 +213,6 @@ pub fn get_movie_recommendations(
         None,
         "TMDB: Error while getting movie recommendations",
     )
-    .map_err(Into::into)
     .map(|x| x.results.into_iter().map(|y| y.id).take(5).collect())
 }
 
@@ -333,7 +326,7 @@ pub fn get_rated_movies(access_token: &str, account_id: u64) -> anyhow::Result<V
             if results.iter().any(|x| x.is_err()) {
                 results.into_iter().find(|x| x.is_err()).unwrap()
             } else {
-                items.extend(results.into_iter().map(|x| x.unwrap()).flatten());
+                items.extend(results.into_iter().flat_map(|x| x.unwrap()));
 
                 Ok(items)
             }
@@ -368,7 +361,6 @@ pub fn add_or_edit_rating(
         None,
         Method::POST,
     )
-    .map_err(Into::into)
 }
 
 pub fn delete_rating(access_token: &str, movie_id: u64) -> anyhow::Result<Response> {

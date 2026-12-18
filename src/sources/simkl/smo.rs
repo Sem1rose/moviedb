@@ -3,6 +3,7 @@ use std::{fmt::Display, str::FromStr};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
 
+pub use super::movie::smo::*;
 // fn parse_string<'de, D: Deserializer<'de>, T: Default + FromStr>(d: D) -> Result<T, D::Error>
 // where
 //     <T as FromStr>::Err: std::fmt::Display,
@@ -82,28 +83,31 @@ pub struct Rating {
 
 #[derive(Deserialize, Debug)]
 pub struct Ratings {
-    pub imdb: Rating,
+    pub imdb: Option<Rating>,
     // pub simkl: Rating,
 }
 
 #[derive(Deserialize, Debug)]
-pub struct Ids {
+pub struct IDs {
     #[serde(alias = "simkl_id")]
     pub simkl:      u64,
-    pub slug:       String,
+    // pub slug: String,
+    #[serde(default)]
     pub imdb:       Option<String>,
+    #[serde(default)]
     pub letterboxd: Option<String>,
-    #[serde(deserialize_with = "parse_nullable_string", default)]
-    pub tmdb:       Option<u64>,
+    #[serde(default)]
+    pub tmdb:       Option<String>,
+    #[serde(default)]
     pub traktslug:  Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
 pub struct Item {
-    pub ids:       Ids,
-    pub poster:    String,
+    pub ids:       IDs,
+    pub poster:    Option<String>,
     pub title:     String,
-    pub year:      u64,
+    pub year:      Option<u32>,
     pub ratings:   Option<Ratings>,
     #[serde(alias = "type", alias = "endpoint_type")]
     pub item_type: Option<String>,

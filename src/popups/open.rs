@@ -8,7 +8,6 @@ use ratatui::{
     symbols::border,
     widgets::{Clear, Fill, Padding},
 };
-use webbrowser;
 
 use crate::{
     event_handler::{self, EventHandler},
@@ -166,30 +165,26 @@ impl PopupTrait for OpenPopup {
             Some(popup_area),
             move |app, data| {
                 if let Some(Popup::Open(open_popup)) = app.drawer.active_popup.as_mut() {
-                    match data {
-                        event_handler::Data::Direction(dir, _) =>
-                            if dir {
-                                if open_popup.item < open_popup.model.len() - 1 {
-                                    let num_visible_items =
-                                        MAX_NUM_ITEMS.min(open_popup.model.len());
-                                    open_popup.item += 1;
-                                    if open_popup.item < open_popup.scroll_pos
-                                        || open_popup.item - open_popup.scroll_pos
-                                            >= num_visible_items
-                                    {
-                                        open_popup.scroll_pos =
-                                            open_popup.item.saturating_sub(num_visible_items - 1)
-                                    }
+                    if let event_handler::Data::Direction(dir, _) = data {
+                        if dir {
+                            if open_popup.item < open_popup.model.len() - 1 {
+                                let num_visible_items = MAX_NUM_ITEMS.min(open_popup.model.len());
+                                open_popup.item += 1;
+                                if open_popup.item < open_popup.scroll_pos
+                                    || open_popup.item - open_popup.scroll_pos >= num_visible_items
+                                {
+                                    open_popup.scroll_pos =
+                                        open_popup.item.saturating_sub(num_visible_items - 1)
                                 }
-                            } else {
-                                if open_popup.item > 0 {
-                                    open_popup.item -= 1;
-                                    if open_popup.item < open_popup.scroll_pos {
-                                        open_popup.scroll_pos -= 1
-                                    }
+                            }
+                        } else {
+                            if open_popup.item > 0 {
+                                open_popup.item -= 1;
+                                if open_popup.item < open_popup.scroll_pos {
+                                    open_popup.scroll_pos -= 1
                                 }
-                            },
-                        _ => (),
+                            }
+                        }
                     }
                 }
             },

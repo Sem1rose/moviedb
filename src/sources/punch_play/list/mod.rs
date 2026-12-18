@@ -30,7 +30,7 @@ pub fn get_user_lists(access_token: &str) -> anyhow::Result<Vec<ListDetails>> {
 
     super::send_request_deserialized::<UserListsResponse>(
         &client,
-        &format!("https://punchplay.tv/api/platform/v1/me/lists"),
+        "https://punchplay.tv/api/platform/v1/me/lists",
         &headers,
         None,
         None,

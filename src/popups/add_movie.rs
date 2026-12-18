@@ -33,13 +33,14 @@ use crate::{
     sources::{
         omdb::MovieDetails as OMDBMovieDetails,
         punch_play::smo::MovieDetails as PunchPlayMovieDetails,
+        simkl::smo::MovieDetails as SimklMovieDetails,
         tmdb::{
             self,
             smo::{MovieDetails as TMDBMovieDetails, SearchResult as TMDBSearchResult},
         },
         trakt::smo::MovieDetails as TraktMovieDetails,
     },
-    tokens::{OMDBTokens, PunchPlayTokens, TMDBTokens, TraktTokens},
+    tokens::{OMDBTokens, PunchPlayTokens, SimklTokens, TMDBTokens, TraktTokens},
     types::MovieDetailsResponse,
     widgets::{self, Action, ActionType, Orientation, ScrolledList},
 };
@@ -62,26 +63,26 @@ enum SearchResults {
     // PunchPlay(anyhow::Result<Vec<PunchPlayItemDetails>>),
 }
 struct SearchResultMovie {
-    title: String,
-    released: bool,
+    title:        String,
+    released:     bool,
     release_date: Option<NaiveDate>,
-    rating: f64,
-    id: u64,
-    poster: Option<String>,
+    rating:       f64,
+    id:           u64,
+    poster:       Option<String>,
 }
 impl From<TMDBSearchResult> for SearchResultMovie {
     fn from(value: TMDBSearchResult) -> Self {
         Self {
-            title: value.title,
-            released: value
+            title:        value.title,
+            released:     value
                 .release_date
                 .as_ref()
                 .map(|&release_date| chrono::Utc::now().date_naive() > release_date)
                 .unwrap_or_default(),
             release_date: value.release_date,
-            rating: value.vote_average.unwrap_or(0.0),
-            id: value.id,
-            poster: value.poster_path,
+            rating:       value.vote_average.unwrap_or(0.0),
+            id:           value.id,
+            poster:       value.poster_path,
         }
     }
 }
@@ -120,34 +121,36 @@ impl From<TMDBSearchResult> for SearchResultMovie {
 
 #[derive(Default)]
 pub struct AddMoviePopup {
-    pub tick: u64,
-    pub phase: Phase,
+    pub tick:         u64,
+    pub phase:        Phase,
     throbber_visible: bool,
-    item: usize,
-    scrollview: ScrolledList,
+    item:             usize,
+    scrollview:       ScrolledList,
 
-    input0: TextArea<'static>,
-    input1: TextArea<'static>,
+    input0:         TextArea<'static>,
+    input1:         TextArea<'static>,
     throbber_state: ThrobberState,
 
-    last_input_tick: Option<u64>,
-    search_results: Option<Vec<SearchResultMovie>>,
+    last_input_tick:  Option<u64>,
+    search_results:   Option<Vec<SearchResultMovie>>,
     rx_search_result: Option<Receiver<SearchResults>>,
 
-    take_rating: bool,
-    pub refetch_details: bool,
-    pub user_rating: f64,
-    pub date: DateTime<Utc>,
-    pub tmdb_movie_details_result: Option<TMDBMovieDetails>,
-    pub trakt_movie_details_result: Option<TraktMovieDetails>,
+    take_rating:                         bool,
+    pub refetch_details:                 bool,
+    pub user_rating:                     f64,
+    pub date:                            DateTime<Utc>,
+    pub tmdb_movie_details_result:       Option<TMDBMovieDetails>,
+    pub trakt_movie_details_result:      Option<TraktMovieDetails>,
+    pub simkl_movie_details_result:      Option<SimklMovieDetails>,
     pub punch_play_movie_details_result: Option<PunchPlayMovieDetails>,
-    pub omdb_movie_details_result: Option<OMDBMovieDetails>,
-    rx_details_response: Option<Receiver<anyhow::Result<MovieDetailsResponse>>>,
+    pub omdb_movie_details_result:       Option<OMDBMovieDetails>,
+    rx_details_response:                 Option<Receiver<anyhow::Result<MovieDetailsResponse>>>,
 
-    tmdb_tokens: TMDBTokens,
-    trakt_tokens: TraktTokens,
+    tmdb_tokens:       TMDBTokens,
+    trakt_tokens:      TraktTokens,
+    simkl_tokens:      SimklTokens,
     punch_play_tokens: PunchPlayTokens,
-    omdb_tokens: OMDBTokens,
+    omdb_tokens:       OMDBTokens,
 
     _cache_dir: PathBuf,
 }
@@ -156,6 +159,7 @@ impl AddMoviePopup {
     pub fn new(
         tmdb_tokens: TMDBTokens,
         trakt_tokens: TraktTokens,
+        simkl_tokens: SimklTokens,
         punch_play_tokens: PunchPlayTokens,
         omdb_tokens: OMDBTokens,
         take_rating: bool,
@@ -164,6 +168,7 @@ impl AddMoviePopup {
         Self {
             tmdb_tokens,
             trakt_tokens,
+            simkl_tokens,
             punch_play_tokens,
             omdb_tokens,
             take_rating,
@@ -179,6 +184,7 @@ impl AddMoviePopup {
         tmdb_id: u64,
         tmdb_tokens: TMDBTokens,
         trakt_tokens: TraktTokens,
+        simkl_tokens: SimklTokens,
         punch_play_tokens: PunchPlayTokens,
         omdb_tokens: OMDBTokens,
         cache_dir: &Path,
@@ -186,6 +192,7 @@ impl AddMoviePopup {
         Self {
             tmdb_tokens,
             trakt_tokens,
+            simkl_tokens,
             punch_play_tokens,
             omdb_tokens,
             _cache_dir: cache_dir.to_path_buf(),
@@ -234,15 +241,17 @@ impl AddMoviePopup {
         ) = mpsc::channel();
 
         let tmdb_tokens = self.tmdb_tokens.clone();
-        let punch_play_tokens = self.punch_play_tokens.clone();
         let trakt_tokens = self.trakt_tokens.clone();
+        let simkl_tokens = self.simkl_tokens.clone();
+        let punch_play_tokens = self.punch_play_tokens.clone();
         let omdb_tokens = self.omdb_tokens.clone();
 
         thread::spawn(move || {
             _ = tx_details_request.send(App::fetch_movie_details(
                 tmdb_tokens,
-                punch_play_tokens,
                 trakt_tokens,
+                simkl_tokens,
+                punch_play_tokens,
                 omdb_tokens,
                 tmdb_id,
             ));
@@ -350,9 +359,8 @@ impl PopupTrait for AddMoviePopup {
                     if let Ok(search_result) = rx_search_results.try_recv() {
                         self.search_results = match search_result {
                             SearchResults::TMDB(tmdb_results) => match tmdb_results {
-                                Ok(results) => {
-                                    Some(results.into_iter().map(|x| x.into()).collect_vec())
-                                }
+                                Ok(results) =>
+                                    Some(results.into_iter().map(|x| x.into()).collect_vec()),
                                 Err(error) => {
                                     error!("TMDB error while searching: {error:#?}");
                                     None
@@ -388,11 +396,12 @@ impl PopupTrait for AddMoviePopup {
                 }
             }
             Phase::GettingDetails => match self.rx_details_response.as_ref().unwrap().try_recv() {
-                Ok(details_response) => {
+                Ok(details_response) =>
                     if let Ok(details_response) = details_response {
-                        self.trakt_movie_details_result = details_response.trakt;
-                        self.punch_play_movie_details_result = details_response.punch_play;
                         self.tmdb_movie_details_result = details_response.tmdb;
+                        self.trakt_movie_details_result = details_response.trakt;
+                        self.simkl_movie_details_result = details_response.simkl;
+                        self.punch_play_movie_details_result = details_response.punch_play;
                         self.omdb_movie_details_result = details_response.omdb;
 
                         self.advance_phase();
@@ -402,8 +411,7 @@ impl PopupTrait for AddMoviePopup {
                         self.item = 0;
                         self.rx_details_response = None;
                         self.phase = Phase::Error(error.to_string());
-                    }
-                }
+                    },
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.item = 0;
                     self.rx_details_response = None;

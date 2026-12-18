@@ -2,3 +2,4 @@
 .credentials
 codebook.toml
 output.log
+src/update_json.rs

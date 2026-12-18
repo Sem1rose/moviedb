@@ -20,7 +20,7 @@ use crate::{
     image_backend::RatatuiImage,
     popups::{Popup, PopupTrait},
     processors::{Processor, ProcessorDiscriminants},
-    types::{Entry, SyncItem},
+    types::{Entry, SyncItem, TinyIDs},
     widgets::{self, Action, ActionType, Orientation, ScrolledList},
 };
 
@@ -284,16 +284,22 @@ impl PopupTrait for ManagePlaysPopup {
                             {
                                 if entry.history.len() > 1 {
                                     history_syncer_processor.add_sync_item(SyncItem::AddPlay {
-                                        movie_id: entry.movie_id,
-                                        date:     history_entry.date,
-                                        rating:   history_entry.rating,
+                                        movie_ids: TinyIDs {
+                                            tmdb: entry.movie_id,
+                                            ..Default::default()
+                                        },
+                                        date:      history_entry.date,
+                                        rating:    history_entry.rating,
                                     });
                                 } else {
                                     history_syncer_processor.add_sync_item(
                                         SyncItem::AddToWatched {
-                                            movie_id: entry.movie_id,
-                                            date:     history_entry.date,
-                                            rating:   history_entry.rating,
+                                            movie_ids: TinyIDs {
+                                                tmdb: entry.movie_id,
+                                                ..Default::default()
+                                            },
+                                            date:      history_entry.date,
+                                            rating:    history_entry.rating,
                                         },
                                     );
                                 }
@@ -323,24 +329,22 @@ impl PopupTrait for ManagePlaysPopup {
                                 // if matches!(data, Data::Direction(dir, _) if (manage_plays_popup.item != 0) != dir) {
                                 //     manage_plays_popup.item = (manage_plays_popup.item == 0) as usize;
                                 // }
-                                match data {
-                                    Data::Direction(dir, _) =>
-                                        if dir {
-                                            manage_plays_popup.item =
-                                                manage_plays_popup.item.saturating_sub(1);
-                                        } else {
-                                            manage_plays_popup.item += 1;
-                                            if manage_plays_popup.item > 2 {
-                                                manage_plays_popup.item = 2;
-                                            }
-                                        },
-                                    _ => (),
+                                if let Data::Direction(dir, _) = data {
+                                    if dir {
+                                        manage_plays_popup.item =
+                                            manage_plays_popup.item.saturating_sub(1);
+                                    } else {
+                                        manage_plays_popup.item += 1;
+                                        if manage_plays_popup.item > 2 {
+                                            manage_plays_popup.item = 2;
+                                        }
+                                    }
                                 }
                             }
                         },
                     );
 
-                    event_handler.bind_enter((Some(0), Some(0)), "Edit".into(), _edit.clone());
+                    event_handler.bind_enter((Some(0), Some(0)), "Edit".into(), _edit);
                     event_handler.bind_enter(
                         (Some(0), Some(1)),
                         if self.confirm { "Confirm" } else { "Delete" }.into(),
@@ -367,7 +371,7 @@ impl PopupTrait for ManagePlaysPopup {
                     event_handler.bind_enter(
                         (Some(0), Some(2)),
                         if self.confirm { "Confirm" } else { "Sync" }.into(),
-                        _sync.clone(),
+                        _sync,
                     );
 
                     event_handler.bind_key((Some(0), None), 'e', "Edit".into(), _edit);
@@ -393,8 +397,8 @@ impl PopupTrait for ManagePlaysPopup {
                     self.tab = 1;
                 }
 
-                event_handler.bind_key((Some(0), None), 'a', "New".into(), _new.clone());
-                event_handler.bind_key((Some(1), None), 'a', "New".into(), _new.clone());
+                event_handler.bind_key((Some(0), None), 'a', "New".into(), _new);
+                event_handler.bind_key((Some(1), None), 'a', "New".into(), _new);
                 event_handler.bind_enter((Some(1), None), "New".into(), _new);
                 event_handler.bind_enter((Some(2), None), "Close".into(), |app, _| {
                     app.drawer.close_popup();

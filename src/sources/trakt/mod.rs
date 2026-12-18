@@ -26,11 +26,11 @@ pub(crate) fn send_trakt_request(
     method: Method,
 ) -> anyhow::Result<Response> {
     let mut request = client.request(method, url).headers(headers.clone());
-    if query.is_some() {
-        request = request.query(&query.unwrap());
+    if let Some(query) = query {
+        request = request.query(query);
     }
-    if body.is_some() {
-        request = request.json(&body.clone().unwrap());
+    if let Some(body) = body {
+        request = request.json(&body);
     }
 
     let response = request.send()?;

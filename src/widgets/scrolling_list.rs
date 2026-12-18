@@ -45,14 +45,16 @@ impl ScrolledList {
         }
 
         match self.orientation {
-            Orientation::Vertical =>
+            Orientation::Vertical => {
                 if self.scroll_pos > num_items.saturating_sub(self.num_visible_items) {
                     self.scroll_pos = num_items.saturating_sub(self.num_visible_items);
-                },
-            Orientation::Horizontal =>
+                }
+            }
+            Orientation::Horizontal => {
                 if self.scroll_pos > num_items.saturating_sub(self.num_visible_items) + 1 {
                     self.scroll_pos = num_items.saturating_sub(self.num_visible_items) + 1;
-                },
+                }
+            }
         }
 
         if self.selected_index < self.scroll_pos {
@@ -138,15 +140,13 @@ impl ScrolledList {
             if self.alignment_opposite {
                 self.scroll_pos += self.num_visible_items - num_visible_items;
             }
-        } else if self.num_visible_items < num_visible_items {
-            if self.alignment_opposite {
-                if self.scroll_pos == 0 {
-                    self.alignment_opposite = false
-                } else {
-                    self.scroll_pos = self
-                        .scroll_pos
-                        .saturating_sub(num_visible_items - self.num_visible_items);
-                }
+        } else if self.num_visible_items < num_visible_items && self.alignment_opposite {
+            if self.scroll_pos == 0 {
+                self.alignment_opposite = false
+            } else {
+                self.scroll_pos = self
+                    .scroll_pos
+                    .saturating_sub(num_visible_items - self.num_visible_items);
             }
         }
         self.num_visible_items = num_visible_items;
@@ -192,7 +192,7 @@ impl ScrolledList {
                     - match self.orientation {
                         Orientation::Vertical => area.height,
                         Orientation::Horizontal => area.width,
-                    } as u16;
+                    };
                 let buffer_negative_offset = if item_is_partially_visible {
                     match self.orientation {
                         Orientation::Vertical =>
@@ -273,8 +273,7 @@ impl ScrolledList {
                                     .into_iter()
                                     .chunks(self.item_dimension as usize)
                                     .into_iter()
-                                    .map(|x| x.dropping(num_hidden_lines as usize))
-                                    .flatten()
+                                    .flat_map(|x| x.dropping(num_hidden_lines as usize))
                                     .collect_vec();
                             } else {
                                 buf.content = buf
@@ -282,10 +281,9 @@ impl ScrolledList {
                                     .into_iter()
                                     .chunks(self.item_dimension as usize)
                                     .into_iter()
-                                    .map(|x| {
+                                    .flat_map(|x| {
                                         x.take((self.item_dimension - num_hidden_lines) as usize)
                                     })
-                                    .flatten()
                                     .collect_vec();
                             }
 

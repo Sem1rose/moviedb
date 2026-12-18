@@ -98,7 +98,7 @@ pub fn get_user_lists(client_id: &str, access_token: &str) -> anyhow::Result<Vec
         None,
         // "PunchPlay: Error while getting user lists",
     )
-    .map(|x| x.into_iter().map(|y| y.1).flatten().collect_vec())
+    .map(|x| x.into_iter().flat_map(|y| y.1).collect_vec())
 }
 
 pub fn get_list_details(
@@ -154,11 +154,10 @@ pub fn get_list_items(
         &format!("https://api.trakt.tv/users/me/lists/{list_id}/items/movie"),
         &headers,
         None,
-        // None,
         Some(&query),
         None,
     )
-    .map(|x| x.into_iter().map(|y| y.1).flatten().collect_vec())
+    .map(|x| x.into_iter().flat_map(|y| y.1).collect_vec())
 }
 
 pub fn add_movies_to_list(

@@ -281,11 +281,8 @@ impl PopupTrait for TraktInitPopup {
                     if let Some(Popup::TraktInit(trakt_init_popup)) =
                         app.drawer.active_popup.as_mut()
                     {
-                        match data {
-                            crate::event_handler::Data::Direction(_, _) => {
-                                trakt_init_popup.item = (trakt_init_popup.item == 0) as usize;
-                            }
-                            _ => {}
+                        if let crate::event_handler::Data::Direction(_, _) = data {
+                            trakt_init_popup.item = (trakt_init_popup.item == 0) as usize;
                         }
                     }
                 });

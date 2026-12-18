@@ -26,8 +26,7 @@ impl UserTokens {
     }
 
     pub fn should_refresh_tokens(&self) -> bool {
-        false
-        // unix_ts::Timestamp::now().seconds() - self.expires_on > 0
+        unix_ts::Timestamp::now().seconds() - self.expires_on > 0
     }
 }
 

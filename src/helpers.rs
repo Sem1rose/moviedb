@@ -117,7 +117,7 @@ pub fn ellipsize_string(string: &str, max_width: usize) -> String {
 }
 
 pub fn wrap_and_ellipsize(text: &str, max_width: usize, max_height: usize) -> Vec<String> {
-    let mut lines = wrap_text(&text, max_width);
+    let mut lines = wrap_text(text, max_width);
     if lines.len() > max_height {
         if max_width - lines[max_height - 1].chars().count() < 3 {
             let index = lines[max_height - 1].floor_char_boundary(max_width - 3);
@@ -164,7 +164,7 @@ macro_rules! load_file {
             let path = &$home_dir.join(format!("{}.json", $name));
             match fs::read_to_string(path) {
                 Err(error) => {
-                    error!("Error reading {} file: {error}.\nRenaming corrupted file and creating a new database.", $name);
+                    log::error!("Error reading {} file: {error}.\nRenaming corrupted file and creating a new database.", $name);
 
                     let mut renamed = $home_dir.join(format!("corrupted_{}.json", $name));
                     let mut i = 1;
@@ -181,7 +181,7 @@ macro_rules! load_file {
                 Ok(read_result) => {
                     match serde_json::from_str::<Vec<_>>(&read_result) {
                         Err(error) => {
-                            error!("Error deserializing {} file: {error}.\nRenaming corrupted file and creating a new database.", $name);
+                            log::error!("Error deserializing {} file: {error}.\nRenaming corrupted file and creating a new database.", $name);
 
                             let mut renamed = $home_dir.join(format!("corrupted_{}.json", $name));
                             let mut i = 1;

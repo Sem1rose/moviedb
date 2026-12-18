@@ -1,7 +1,7 @@
 use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, thread, time::Duration};
 
 use anyhow::{anyhow, bail};
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use log::error;
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventState, KeyModifiers};
 use rustc_hash::FxHashMap;
@@ -17,7 +17,7 @@ use crate::{
     popups::Popup,
     processors::{Processor, ProcessorDiscriminants},
     screens::Screen,
-    sources::{omdb, punch_play, tmdb, trakt},
+    sources::{omdb, punch_play, simkl, tmdb, trakt},
     tokens::{
         punch_play_tokens::UserTokens as PunchPlayUserTokens,
         simkl_tokens::UserTokens as SimklUserTokens, tmdb_tokens::UserTokens as TMDBUserTokens,
@@ -25,7 +25,7 @@ use crate::{
     },
     types::{
         Collection, Entry, FxIndexMap, HistoryEntry, ListID, ListItem, Movie, MovieDetailsResponse,
-        Person, SyncItem, Term, initialize_terminal, try_restore_terminal,
+        Person, SyncItem, Term, TinyIDs, initialize_terminal, try_restore_terminal,
     },
 };
 
@@ -236,18 +236,32 @@ impl App {
 
     pub fn fetch_movie_details(
         tmdb_tokens: TMDBTokens,
-        punch_play_tokens: PunchPlayTokens,
         trakt_tokens: TraktTokens,
+        simkl_tokens: SimklTokens,
+        punch_play_tokens: PunchPlayTokens,
         omdb_tokens: OMDBTokens,
         tmdb_id: u64,
     ) -> anyhow::Result<MovieDetailsResponse> {
         let mut trakt_result = None;
+        let mut simkl_result = None;
         let mut punch_play_result = None;
         let mut omdb_result = None;
 
         thread::scope(|s| {
             let tmdb_handle =
                 { s.spawn(|| tmdb::movie::get_movie_details(tmdb_tokens.access_token(), tmdb_id)) };
+            let simkl_handle = if simkl_tokens.status.unwrap_or(false) {
+                Some(s.spawn(move || {
+                    simkl::movie::get_movie_details(
+                        simkl_tokens.client_id(),
+                        simkl_tokens.app_name(),
+                        simkl_tokens.app_version(),
+                        Either::Left(tmdb_id),
+                    )
+                }))
+            } else {
+                None
+            };
             let punch_play_handle = if punch_play_tokens.status.unwrap_or(false) {
                 Some(s.spawn(move || {
                     punch_play::movie::get_movie_details(punch_play_tokens.access_token(), tmdb_id)
@@ -268,28 +282,27 @@ impl App {
             };
 
             let trakt_handle = if trakt_tokens.status.is_some() {
-                if let Some(imdb_id) = tmdb_result.as_ref().unwrap().imdb_id.clone() {
-                    Some({
-                        let imdb_id = imdb_id.clone();
-                        s.spawn(move || {
-                            trakt::movie::get_movie_details(trakt_tokens.client_id(), &imdb_id)
-                        })
-                    })
-                } else {
-                    None
-                }
+                Some({
+                    let id = if let Some(imdb_id) = tmdb_result.as_ref().unwrap().imdb_id.clone() {
+                        Either::Right(imdb_id.clone())
+                    } else {
+                        Either::Left(tmdb_id)
+                    };
+                    s.spawn(move || trakt::movie::get_movie_details(trakt_tokens.client_id(), id))
+                })
             } else {
                 None
             };
             let omdb_handle = if omdb_tokens.status {
-                if let Some(imdb_id) = tmdb_result.as_ref().unwrap().imdb_id.clone() {
-                    Some({
+                tmdb_result
+                    .as_ref()
+                    .unwrap()
+                    .imdb_id
+                    .clone()
+                    .map(|imdb_id| {
                         let imdb_id = imdb_id.clone();
                         s.spawn(move || omdb::get_movie_details(omdb_tokens.key(), &imdb_id))
                     })
-                } else {
-                    None
-                }
             } else {
                 None
             };
@@ -300,6 +313,18 @@ impl App {
                     .map(|x| {
                         x.inspect_err(|err| {
                             error!("Trakt error while fetching movie details: {err:?}")
+                        })
+                        .ok()
+                    })
+                    .ok()
+                    .flatten();
+            }
+            if let Some(handle) = simkl_handle {
+                simkl_result = handle
+                    .join()
+                    .map(|x| {
+                        x.inspect_err(|err| {
+                            error!("Simkl error while fetching movie details: {err:?}")
                         })
                         .ok()
                     })
@@ -344,6 +369,7 @@ impl App {
             Ok(MovieDetailsResponse {
                 tmdb:       tmdb_result,
                 trakt:      trakt_result,
+                simkl:      simkl_result,
                 punch_play: punch_play_result,
                 omdb:       omdb_result,
             })
@@ -352,7 +378,7 @@ impl App {
 
     pub fn add_play(&mut self) {
         if let Some(Screen::MainScreen(main_screen)) = self.drawer.current_screen.as_mut() {
-            let movie_id = main_screen.current_movie().unwrap().id;
+            let movie_ids: TinyIDs = main_screen.current_movie().unwrap().into();
             let (date, rating) = if let Some(Popup::ManagePlays(manage_plays_popup)) =
                 self.drawer.active_popup.as_mut()
             {
@@ -381,11 +407,11 @@ impl App {
 
             self.watched
                 .borrow_mut()
-                .entry(movie_id)
+                .entry(movie_ids.tmdb)
                 .and_modify(|x| x.add_play(date, rating, None))
                 .or_insert(Entry {
-                    movie_id,
-                    history: vec![HistoryEntry {
+                    movie_id: movie_ids.tmdb,
+                    history:  vec![HistoryEntry {
                         date,
                         rating,
                         note: None,
@@ -393,9 +419,9 @@ impl App {
                 });
 
             let watchlist_items = &mut main_screen.lists.get_mut(&ListID::Watchlist).unwrap().items;
-            let in_watchlist = watchlist_items.contains_key(&movie_id);
+            let in_watchlist = watchlist_items.contains_key(&movie_ids.tmdb);
             if in_watchlist {
-                watchlist_items.shift_remove(&movie_id);
+                watchlist_items.shift_remove(&movie_ids.tmdb);
                 main_screen.save_lists();
             }
 
@@ -405,24 +431,24 @@ impl App {
                     .get_mut(&ProcessorDiscriminants::HistorySyncer)
                 {
                     history_syncer_processor.add_sync_item(SyncItem::AddPlay {
-                        movie_id,
+                        movie_ids,
                         date,
                         rating,
                     });
                     if in_watchlist {
                         history_syncer_processor.add_sync_item(SyncItem::RemoveFromList {
+                            movie_ids,
                             list: ListID::Watchlist,
-                            movie_id,
                         });
                     }
                 }
             }
 
             if matches!(main_screen.selected_list, ListID::Watchlist) {
-                if self.watched.borrow().contains_key(&movie_id) {
+                if self.watched.borrow().contains_key(&movie_ids.tmdb) {
                     main_screen.open_list_and_select_movie(
                         ListID::Watched,
-                        movie_id,
+                        movie_ids.tmdb,
                         &mut self.event_handler,
                     );
                 }
@@ -432,7 +458,7 @@ impl App {
                     main_screen
                         .filtered_movies
                         .iter()
-                        .position(|x| x.id == movie_id)
+                        .position(|x| x.id == movie_ids.tmdb)
                         .unwrap() as isize,
                 );
             }
@@ -447,6 +473,7 @@ impl App {
         {
             let tmdb_movie_details = add_movie_popup.tmdb_movie_details_result.take().unwrap();
             let trakt_movie_details = add_movie_popup.trakt_movie_details_result.take();
+            let simkl_movie_details = add_movie_popup.simkl_movie_details_result.take();
             let punch_play_movie_details = add_movie_popup.punch_play_movie_details_result.take();
             let omdb_movie_details = add_movie_popup.omdb_movie_details_result.take();
 
@@ -487,6 +514,9 @@ impl App {
             if let Some(trakt_details) = trakt_movie_details {
                 movie.add_trakt_details(trakt_details);
             }
+            if let Some(simkl_details) = simkl_movie_details {
+                movie.add_simkl_details(simkl_details);
+            }
             if let Some(punch_play_details) = punch_play_movie_details {
                 movie.add_punch_play_details(punch_play_details);
             }
@@ -498,11 +528,11 @@ impl App {
         } else {
             unreachable!()
         };
-        let movie_id = movie.id;
+        let movie_ids: TinyIDs = (&movie).into();
 
         // info!("{movie:#?}");
         // if the movie is already cached, remove it because the info is probably outdated.
-        match self.movies.borrow_mut().entry(movie_id) {
+        match self.movies.borrow_mut().entry(movie_ids.tmdb) {
             indexmap::map::Entry::Occupied(mut occupied_entry) => {
                 let entry = occupied_entry.get_mut();
 
@@ -520,14 +550,14 @@ impl App {
 
         if let Some(Screen::MainScreen(main_screen)) = self.drawer.current_screen.as_mut() {
             if matches!(main_screen.selected_list, ListID::Watched) {
-                let new_play = self.watched.borrow().contains_key(&movie_id);
+                let new_play = self.watched.borrow().contains_key(&movie_ids.tmdb);
                 self.watched
                     .borrow_mut()
-                    .entry(movie_id)
+                    .entry(movie_ids.tmdb)
                     .and_modify(|x| x.add_play(date, rating, None))
                     .or_insert(Entry {
-                        movie_id,
-                        history: vec![HistoryEntry {
+                        movie_id: movie_ids.tmdb,
+                        history:  vec![HistoryEntry {
                             date,
                             rating,
                             note: None,
@@ -536,9 +566,9 @@ impl App {
 
                 let watchlist_items =
                     &mut main_screen.lists.get_mut(&ListID::Watchlist).unwrap().items;
-                let in_watchlist = watchlist_items.contains_key(&movie_id);
+                let in_watchlist = watchlist_items.contains_key(&movie_ids.tmdb);
                 if in_watchlist {
-                    watchlist_items.shift_remove(&movie_id);
+                    watchlist_items.shift_remove(&movie_ids.tmdb);
                     main_screen.save_lists();
                 }
 
@@ -549,13 +579,13 @@ impl App {
                     {
                         if new_play {
                             history_syncer_processor.add_sync_item(SyncItem::AddPlay {
-                                movie_id,
+                                movie_ids,
                                 date,
                                 rating,
                             });
                         } else {
                             history_syncer_processor.add_sync_item(SyncItem::AddToWatched {
-                                movie_id,
+                                movie_ids,
                                 date,
                                 rating,
                             });
@@ -563,8 +593,8 @@ impl App {
 
                         if in_watchlist {
                             history_syncer_processor.add_sync_item(SyncItem::RemoveFromList {
+                                movie_ids,
                                 list: ListID::Watchlist,
-                                movie_id,
                             });
                         }
                     }
@@ -575,8 +605,9 @@ impl App {
                 if !main_screen.lists[&main_screen.selected_list]
                     .items
                     .keys()
-                    .any(|&x| x == movie_id)
+                    .any(|&x| x == movie_ids.tmdb)
                 {
+                    #[allow(clippy::collapsible_if)]
                     if SYNC {
                         if matches!(
                             main_screen.selected_list,
@@ -588,7 +619,7 @@ impl App {
                             {
                                 history_syncer_processor.add_sync_item(SyncItem::AddToList {
                                     list: main_screen.selected_list,
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                 });
                             }
@@ -601,9 +632,9 @@ impl App {
                         .unwrap()
                         .items
                         .insert(
-                            movie_id,
+                            movie_ids.tmdb,
                             ListItem {
-                                id:       movie_id,
+                                id:       movie_ids.tmdb,
                                 added_at: date,
                             },
                         );
@@ -616,7 +647,7 @@ impl App {
                 main_screen
                     .filtered_movies
                     .iter()
-                    .position(|x| x.id == movie_id)
+                    .position(|x| x.id == movie_ids.tmdb)
                     .unwrap() as isize,
             );
             main_screen.save_lists();
@@ -632,6 +663,7 @@ impl App {
         {
             let tmdb_movie_details = add_movie_popup.tmdb_movie_details_result.take().unwrap();
             let trakt_movie_details = add_movie_popup.trakt_movie_details_result.take();
+            let simkl_movie_details = add_movie_popup.simkl_movie_details_result.take();
             let punch_play_movie_details = add_movie_popup.punch_play_movie_details_result.take();
             let omdb_movie_details = add_movie_popup.omdb_movie_details_result.take();
 
@@ -671,6 +703,9 @@ impl App {
             let mut movie = Movie::from(tmdb_movie_details);
             if let Some(trakt_details) = trakt_movie_details {
                 movie.add_trakt_details(trakt_details);
+            }
+            if let Some(simkl_details) = simkl_movie_details {
+                movie.add_simkl_details(simkl_details);
             }
             if let Some(punch_play_details) = punch_play_movie_details {
                 movie.add_punch_play_details(punch_play_details);
@@ -728,16 +763,19 @@ impl App {
                 .to_utc();
 
                 let mut old_date = Default::default();
-                let movie_id = main_screen.current_movie().unwrap().id;
-                self.watched.borrow_mut().entry(movie_id).and_modify(|x| {
-                    if let Some(latest) = x.history.last_mut() {
-                        old_date = latest.date;
-                        latest.date = date;
-                        latest.rating = rating;
-                    };
-                    x.history
-                        .sort_by(|a, b| a.date.partial_cmp(&b.date).unwrap());
-                });
+                let movie_ids: TinyIDs = main_screen.current_movie().unwrap().into();
+                self.watched
+                    .borrow_mut()
+                    .entry(movie_ids.tmdb)
+                    .and_modify(|x| {
+                        if let Some(latest) = x.history.last_mut() {
+                            old_date = latest.date;
+                            latest.date = date;
+                            latest.rating = rating;
+                        };
+                        x.history
+                            .sort_by(|a, b| a.date.partial_cmp(&b.date).unwrap());
+                    });
 
                 if SYNC {
                     if let Some(Processor::HistorySyncer(history_syncer_processor)) = self
@@ -745,7 +783,7 @@ impl App {
                         .get_mut(&ProcessorDiscriminants::HistorySyncer)
                     {
                         history_syncer_processor.add_sync_item(SyncItem::EditPlay {
-                            movie_id,
+                            movie_ids,
                             from: old_date,
                             to: date,
                             rating,
@@ -761,11 +799,9 @@ impl App {
 
     pub fn remove_movie(&mut self) {
         if let Some(Screen::MainScreen(main_screen)) = self.drawer.current_screen.as_mut() {
-            let movie_id = main_screen.current_movie().unwrap().id;
+            let movie_ids: TinyIDs = main_screen.current_movie().unwrap().into();
             if matches!(main_screen.selected_list, ListID::Watched) {
-                self.watched
-                    .borrow_mut()
-                    .shift_remove(&main_screen.current_movie().unwrap().id);
+                self.watched.borrow_mut().shift_remove(&movie_ids.tmdb);
 
                 if SYNC {
                     if let Some(Processor::HistorySyncer(history_syncer_processor)) = self
@@ -773,7 +809,7 @@ impl App {
                         .get_mut(&ProcessorDiscriminants::HistorySyncer)
                     {
                         history_syncer_processor
-                            .add_sync_item(SyncItem::RemoveFromWatched { movie_id });
+                            .add_sync_item(SyncItem::RemoveFromWatched { movie_ids });
                     }
                 }
             } else {
@@ -782,10 +818,11 @@ impl App {
                     .get_mut(&main_screen.selected_list)
                     .unwrap()
                     .items
-                    .shift_remove(&movie_id);
+                    .shift_remove(&movie_ids.tmdb);
 
                 main_screen.save_lists();
 
+                #[allow(clippy::collapsible_if)]
                 if SYNC {
                     if matches!(
                         main_screen.selected_list,
@@ -797,7 +834,7 @@ impl App {
                         {
                             history_syncer_processor.add_sync_item(SyncItem::RemoveFromList {
                                 list: main_screen.selected_list,
-                                movie_id,
+                                movie_ids,
                             });
                         }
                     }
@@ -829,7 +866,7 @@ impl App {
 
     pub fn edit_movie_play(&mut self) {
         if let Some(Screen::MainScreen(main_screen)) = self.drawer.current_screen.as_ref() {
-            let movie_id = main_screen.current_movie().unwrap().id;
+            let movie_ids: TinyIDs = main_screen.current_movie().unwrap().into();
 
             if let Some(Popup::ManagePlays(manage_plays_popup)) = self.drawer.active_popup.as_ref()
             {
@@ -852,17 +889,21 @@ impl App {
                 .to_utc();
 
                 let mut old_date = Default::default();
-                self.watched.borrow_mut().entry(movie_id).and_modify(|x| {
-                    let len = x.history.len();
-                    old_date =
-                        x.history[len - 1 - manage_plays_popup.scrollview.selected_index].date;
-                    x.history[len - 1 - manage_plays_popup.scrollview.selected_index].date = date;
-                    x.history[len - 1 - manage_plays_popup.scrollview.selected_index].rating =
-                        rating;
+                self.watched
+                    .borrow_mut()
+                    .entry(movie_ids.tmdb)
+                    .and_modify(|x| {
+                        let len = x.history.len();
+                        old_date =
+                            x.history[len - 1 - manage_plays_popup.scrollview.selected_index].date;
+                        x.history[len - 1 - manage_plays_popup.scrollview.selected_index].date =
+                            date;
+                        x.history[len - 1 - manage_plays_popup.scrollview.selected_index].rating =
+                            rating;
 
-                    x.history
-                        .sort_by(|a, b| a.date.partial_cmp(&b.date).unwrap());
-                });
+                        x.history
+                            .sort_by(|a, b| a.date.partial_cmp(&b.date).unwrap());
+                    });
 
                 if SYNC {
                     if let Some(Processor::HistorySyncer(history_syncer_processor)) = self
@@ -870,7 +911,7 @@ impl App {
                         .get_mut(&ProcessorDiscriminants::HistorySyncer)
                     {
                         history_syncer_processor.add_sync_item(SyncItem::EditPlay {
-                            movie_id,
+                            movie_ids,
                             from: old_date,
                             to: date,
                             rating,
@@ -885,54 +926,71 @@ impl App {
 
     pub fn remove_movie_play(&mut self) {
         if let Some(Popup::ManagePlays(manage_plays_popup)) = self.drawer.active_popup.as_ref() {
-            let movie_id = if let Some(Screen::MainScreen(main_screen)) =
+            let movie_ids: TinyIDs = if let Some(Screen::MainScreen(main_screen)) =
                 self.drawer.current_screen.as_ref()
             {
-                main_screen.current_movie().unwrap().id
+                main_screen.current_movie().unwrap().into()
             } else {
                 unreachable!()
             };
 
             let mut date = Default::default();
             let mut empty = false;
-            self.watched.borrow_mut().entry(movie_id).and_modify(|x| {
-                date = x.history
-                    [x.history.len() - 1 - manage_plays_popup.scrollview.selected_index]
-                    .date;
-                x.history
-                    .remove(x.history.len() - 1 - manage_plays_popup.scrollview.selected_index);
-                empty = x.history.is_empty();
-            });
+            let mut latest = false;
+            let mut prev_play_if_latest = None;
+            self.watched
+                .borrow_mut()
+                .entry(movie_ids.tmdb)
+                .and_modify(|x| {
+                    date = x.history
+                        [x.history.len() - 1 - manage_plays_popup.scrollview.selected_index]
+                        .date;
+                    if manage_plays_popup.scrollview.selected_index == 0 {
+                        latest = true;
+                        if x.history.len() > 1 {
+                            prev_play_if_latest = Some((
+                                x.history[x.history.len() - 2].date,
+                                x.history[x.history.len() - 2].rating,
+                            ))
+                        }
+                    }
 
-            if SYNC {
-                if let Some(Processor::HistorySyncer(history_syncer_processor)) = self
-                    .processors
-                    .get_mut(&ProcessorDiscriminants::HistorySyncer)
-                {
-                    history_syncer_processor.add_sync_item(SyncItem::RemovePlay { movie_id, date });
-                }
-            }
+                    x.history
+                        .remove(x.history.len() - 1 - manage_plays_popup.scrollview.selected_index);
+                    empty = x.history.is_empty();
+                });
 
             if empty {
                 if let Some(Screen::MainScreen(main_screen)) = self.drawer.current_screen.as_mut() {
-                    self.watched
-                        .borrow_mut()
-                        .shift_remove(&main_screen.current_movie().unwrap().id);
+                    self.watched.borrow_mut().shift_remove(&movie_ids.tmdb);
                     main_screen.filter_sort_movies(false);
 
                     if matches!(main_screen.selected_list, ListID::Watched) {
                         self.drawer.close_popup();
                     }
                 }
+            }
 
-                if SYNC {
-                    if let Some(Processor::HistorySyncer(history_syncer_processor)) = self
-                        .processors
-                        .get_mut(&ProcessorDiscriminants::HistorySyncer)
-                    {
-                        history_syncer_processor
-                            .add_sync_item(SyncItem::RemoveFromWatched { movie_id });
-                    }
+            if SYNC {
+                if let Some(Processor::HistorySyncer(history_syncer_processor)) = self
+                    .processors
+                    .get_mut(&ProcessorDiscriminants::HistorySyncer)
+                {
+                    history_syncer_processor.add_sync_item(if prev_play_if_latest.is_some() {
+                        SyncItem::RemovePlay {
+                            movie_ids,
+                            date,
+                            prev_play_if_latest,
+                        }
+                    } else if latest {
+                        SyncItem::RemoveFromWatched { movie_ids }
+                    } else {
+                        SyncItem::RemovePlay {
+                            movie_ids,
+                            date,
+                            prev_play_if_latest: None,
+                        }
+                    });
                 }
             }
         }

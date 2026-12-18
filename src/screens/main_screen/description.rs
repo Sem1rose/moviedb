@@ -342,7 +342,7 @@ impl MainScreen {
                     (Some(1), None),
                     "Change tab".into(),
                     Some(tabs_area),
-                    change_tab.clone(),
+                    change_tab,
                 );
                 event_handler.bind_mouse_vertical(tabs_area, change_tab);
             }
@@ -573,10 +573,8 @@ impl MainScreen {
         if movie.external_ratings.trakt.0 > 0 {
             ratings.push(("trakt", movie.external_ratings.trakt.0.to_string()));
         }
-        if ratings.len() < 3 {
-            if movie.external_ratings.tmdb.0 > 0.0 {
-                ratings.push(("tmdb", format!("{:.1}", movie.external_ratings.tmdb.0)));
-            }
+        if ratings.len() < 3 && movie.external_ratings.tmdb.0 > 0.0 {
+            ratings.push(("tmdb", format!("{:.1}", movie.external_ratings.tmdb.0)));
         }
 
         if ratings.is_empty() {
@@ -998,7 +996,6 @@ impl MainScreen {
                     _ => (),
                 }
             };
-            let _scroll = scroll.clone();
             event_handler.bind_vertical(
                 (Some(1), None),
                 "Scroll".into(),
@@ -1015,7 +1012,7 @@ impl MainScreen {
                             .credits_tab
                             .main_list
                             .selected_index = cast_or_crew;
-                        _scroll(main_screen, data);
+                        scroll(main_screen, data);
                     }
                 },
             );

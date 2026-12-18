@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use reqwest::{
     Method,
     blocking::{ClientBuilder, Response},
@@ -42,12 +42,11 @@ fn get_trakt_id_from_tmdb(client_id: &str, tmdb_id: u64) -> anyhow::Result<u64> 
         Some(&query),
         format!("Trakt: Error getting ids for: {}", tmdb_id),
     )
-    .map(|x| {
+    .and_then(|x| {
         x.first()
             .map(|y| y.movie.ids.trakt)
             .ok_or_else(|| anyhow!("Trakt: Error getting ids for: {}", tmdb_id))
     })
-    .flatten()
 }
 
 pub fn find_movie(client_id: &str, name: &str) -> anyhow::Result<Vec<MovieDetails>> {
@@ -78,7 +77,10 @@ pub fn find_movie(client_id: &str, name: &str) -> anyhow::Result<Vec<MovieDetail
     .map(|x| x.into_iter().map(|y| y.movie).collect_vec())
 }
 
-pub fn get_movie_details(client_id: &str, imdb_id: &str) -> anyhow::Result<MovieDetails> {
+pub fn get_movie_details(
+    client_id: &str,
+    tmdb_or_trakt_imdb_id: Either<u64, String>,
+) -> anyhow::Result<MovieDetails> {
     let client = ClientBuilder::new().build()?;
 
     let mut headers = HeaderMap::new();
@@ -89,13 +91,18 @@ pub fn get_movie_details(client_id: &str, imdb_id: &str) -> anyhow::Result<Movie
 
     let query = [("type", "movie"), ("extended", "full,images")];
 
+    let id = match tmdb_or_trakt_imdb_id {
+        Either::Left(tmdb_id) => get_trakt_id_from_tmdb(client_id, tmdb_id)?.to_string(),
+        Either::Right(trakt_imdb_id) => trakt_imdb_id,
+    };
+
     send_request_deserialized(
         &client,
-        &format!("https://api.trakt.tv/movies/{imdb_id}"),
+        &format!("https://api.trakt.tv/movies/{id}"),
         &headers,
         None,
         Some(&query),
-        format!("Trakt: Error getting details for: {}", imdb_id),
+        format!("Trakt: Error getting details for: {}", id),
     )
 }
 
@@ -121,7 +128,7 @@ pub fn get_user_ratings(client_id: &str, access_token: &str) -> anyhow::Result<V
         Some(&query),
         None,
     )
-    .map(|x| x.into_iter().map(|y| y.1).flatten().collect_vec())
+    .map(|x| x.into_iter().flat_map(|y| y.1).collect_vec())
 }
 
 pub fn get_watch_history(client_id: &str, access_token: &str) -> anyhow::Result<Vec<HistoryItem>> {
@@ -146,13 +153,13 @@ pub fn get_watch_history(client_id: &str, access_token: &str) -> anyhow::Result<
         Some(&query),
         None,
     )
-    .map(|x| x.into_iter().map(|y| y.1).flatten().collect_vec())
+    .map(|x| x.into_iter().flat_map(|y| y.1).collect_vec())
 }
 
 pub fn get_movie_watches(
     client_id: &str,
     access_token: &str,
-    tmdb_id: u64,
+    tmdb_or_trakt_imdb_id: Either<u64, &str>,
 ) -> anyhow::Result<Vec<HistoryItem>> {
     let client = ClientBuilder::new().build()?;
 
@@ -166,16 +173,19 @@ pub fn get_movie_watches(
     headers.insert("trakt-api-version", "2".parse().unwrap());
     headers.insert("trakt-api-key", client_id.parse().unwrap());
 
-    let trakt_id = get_trakt_id_from_tmdb(client_id, tmdb_id)?;
+    let id = match tmdb_or_trakt_imdb_id {
+        Either::Left(tmdb_id) => get_trakt_id_from_tmdb(client_id, tmdb_id)?.to_string(),
+        Either::Right(trakt_imdb_id) => trakt_imdb_id.to_string(),
+    };
 
     let query = [("extended", "full")];
     send_request_deserialized(
         &client,
-        &format!("https://api.trakt.tv/sync/history/movies/{trakt_id}"),
+        &format!("https://api.trakt.tv/sync/history/movies/{id}"),
         &headers,
         None,
         Some(&query),
-        format!("Trakt: Error getting history for: {}", tmdb_id),
+        format!("Trakt: Error getting history for: {}", id),
     )
 }
 
@@ -292,8 +302,7 @@ pub fn delete_movie_watch(
     access_token: &str,
     tmdb_id: u64,
     watch_time: DateTime<Utc>,
-    // ) -> anyhow::Result<Option<Response>> {
-) -> anyhow::Result<Response> {
+) -> anyhow::Result<Option<Response>> {
     let client = ClientBuilder::new().build()?;
 
     let mut headers = HeaderMap::new();
@@ -306,7 +315,7 @@ pub fn delete_movie_watch(
     headers.insert("trakt-api-version", "2".parse().unwrap());
     headers.insert("trakt-api-key", client_id.parse().unwrap());
 
-    let watches_to_delete = get_movie_watches(client_id, access_token, tmdb_id)?
+    let watches_to_delete = get_movie_watches(client_id, access_token, Either::Left(tmdb_id))?
         .into_iter()
         .filter_map(|x| {
             if (x.watched_at - watch_time).abs() < TimeDelta::hours(1) {
@@ -316,9 +325,9 @@ pub fn delete_movie_watch(
             }
         })
         .collect_vec();
-    // if watches_to_delete.is_empty() {
-    //     return Ok(None);
-    // }
+    if watches_to_delete.is_empty() {
+        return Ok(None);
+    }
 
     let body = json!({
         "ids": watches_to_delete
@@ -332,7 +341,7 @@ pub fn delete_movie_watch(
         None,
         Method::POST,
     )
-    // .map(Option::Some)
+    .map(Option::Some)
 }
 
 pub fn modify_watch_date(
@@ -341,22 +350,20 @@ pub fn modify_watch_date(
     tmdb_id: u64,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
-    // ) -> anyhow::Result<Option<Response>> {
-) -> anyhow::Result<Response> {
+) -> anyhow::Result<Option<Response>> {
     let response = delete_movie_watch(client_id, access_token, tmdb_id, from)?;
-    // if let Some(response) = response {
-    if !response.status().is_success() {
-        return Err(match response.json::<RequestResponseError>() {
-            Ok(err) => err.into(),
-            Err(err) => anyhow!(format!("{:?}", err)),
-        })
-        .context(format!("Trakt: Unable to modify movie {tmdb_id} watch"));
+    if let Some(response) = response {
+        if !response.status().is_success() {
+            return Err(match response.json::<RequestResponseError>() {
+                Ok(err) => err.into(),
+                Err(err) => anyhow!(format!("{:?}", err)),
+            })
+            .context(format!("Trakt: Unable to modify movie {tmdb_id} watch"));
+        }
+        log_watches(client_id, access_token, vec![(tmdb_id, None, to)]).map(Option::Some)
+    } else {
+        Ok(None)
     }
-    log_watches(client_id, access_token, vec![(tmdb_id, None, to)])
-    // .map(Option::Some)
-    // } else {
-    // Ok(None)
-    // }
 }
 
 pub fn remove_movies_from_watched(
@@ -416,7 +423,7 @@ pub fn get_user_watchlist(client_id: &str, access_token: &str) -> anyhow::Result
         Some(&query),
         None,
     )
-    .map(|x| x.into_iter().map(|y| y.1).flatten().collect_vec())
+    .map(|x| x.into_iter().flat_map(|y| y.1).collect_vec())
 }
 
 pub fn add_movies_to_watchlist(

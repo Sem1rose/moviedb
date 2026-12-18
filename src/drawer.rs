@@ -23,7 +23,7 @@ use crate::{
     popups::*,
     processors::Processor,
     screens::{Screen, main_screen::MainScreen},
-    tokens::{OMDBTokens, PunchPlayTokens, TMDBTokens, TraktTokens},
+    tokens::{OMDBTokens, PunchPlayTokens, SimklTokens, TMDBTokens, TraktTokens, simkl_tokens},
     types::{Entry, FxIndexMap, Movie},
 };
 
@@ -116,7 +116,7 @@ impl Drawer {
         self.try_pop_queues(event_handler);
         self.check_popups(event_handler);
         if !self.show_term_size_warning {
-            if let Some(processor) = processors.iter().filter(|x| x.needs_render()).next() {
+            if let Some(processor) = processors.iter().find(|x| x.needs_render()) {
                 self.state = processor.get_state();
                 processor.render(frame, &mut self.image_renderer, event_handler);
             } else if self.active_popup.is_some() {
@@ -397,12 +397,12 @@ impl Drawer {
         let num_items_per_row = area.width.div_ceil(20);
         let binds = event_handler.get_key_binds_descriptions(self, 20);
 
-        let len_item = area.width.div_ceil(num_items_per_row as u16);
+        let len_item = area.width.div_ceil(num_items_per_row);
         let verts = (0..area.height)
             .map(|i| Rect::new(area.x, area.y + i, area.width, 1))
             .collect_vec();
         let mut areas = verts.iter().flat_map(|&area| {
-            (0..num_items_per_row as u16)
+            (0..num_items_per_row)
                 .map(|i| {
                     Rect::new(
                         area.x + i * len_item,
@@ -483,6 +483,7 @@ impl Drawer {
         &mut self,
         tmdb_tokens: TMDBTokens,
         trakt_tokens: TraktTokens,
+        simkl_tokens: SimklTokens,
         punch_play_tokens: PunchPlayTokens,
         omdb_tokens: OMDBTokens,
         take_rating: bool,
@@ -492,6 +493,7 @@ impl Drawer {
             AddMoviePopup::new(
                 tmdb_tokens,
                 trakt_tokens,
+                simkl_tokens,
                 punch_play_tokens,
                 omdb_tokens,
                 take_rating,
@@ -504,6 +506,7 @@ impl Drawer {
         &mut self,
         tmdb_tokens: TMDBTokens,
         trakt_tokens: TraktTokens,
+        simkl_tokens: SimklTokens,
         punch_play_tokens: PunchPlayTokens,
         omdb_tokens: OMDBTokens,
     ) {
@@ -514,6 +517,7 @@ impl Drawer {
                     main_screen.current_movie().unwrap().id,
                     tmdb_tokens,
                     trakt_tokens,
+                    simkl_tokens,
                     punch_play_tokens,
                     omdb_tokens,
                     &self.cache_dir,
@@ -553,7 +557,7 @@ impl Drawer {
                 Open,
                 OpenPopup::new(
                     main_screen.current_movie().unwrap().clone(),
-                    main_screen.selected_movie_rect.clone().unwrap(),
+                    main_screen.selected_movie_rect.unwrap(),
                 )
             ));
         }

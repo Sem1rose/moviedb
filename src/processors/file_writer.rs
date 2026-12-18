@@ -82,10 +82,8 @@ impl FileWriterProcessor {
         *self = Self {
             initialized: true,
 
-            tx_operation_request: Some(tx_operation_request),
+            tx_operation_request:  Some(tx_operation_request),
             rx_operation_response: Some(rx_operation_response),
-
-            ..Default::default()
         }
     }
 

@@ -24,7 +24,7 @@ pub fn external_to_simkl_id_slug(
     id: &str,
     id_source: &str, /* imdb,tmdb */
     id_type: &str,   /* movie,tv */
-) -> anyhow::Result<(u32, String)> {
+) -> anyhow::Result<Option<(u64, String)>> {
     let client = ClientBuilder::new().redirect(Policy::none()).build()?;
     let headers = headers!(client_id, app_name, app_version);
     let query = query!(
@@ -37,23 +37,21 @@ pub fn external_to_simkl_id_slug(
 
     send_simkl_request(
         &client,
-        &format!("https://api.simkl.com/redirect"),
+        "https://api.simkl.com/redirect",
         Some(&headers),
         None,
         Some(&query),
         Method::GET,
     )
     .map(|x| {
-        x.headers()
-            .into_iter()
-            .find_map(|(name, value)| {
-                if name.as_str() == "location" {
-                    Some(
+        x.headers().into_iter().find_map(|(name, value)| {
+            if name.as_str() == "location" {
+                value
+                    .to_str()
+                    .ok()
+                    .and_then(|x| x.strip_prefix("https://simkl.com/"))
+                    .map(|value| {
                         value
-                            .to_str()
-                            .unwrap()
-                            .strip_prefix("//simkl.com/")
-                            .unwrap()
                             .split('/')
                             .dropping(1)
                             .take(2)
@@ -61,16 +59,15 @@ pub fn external_to_simkl_id_slug(
                             .map(|(id, slug)| {
                                 (
                                     id.parse().unwrap(),
-                                    slug.split('?').nth(0).unwrap().to_string(),
+                                    slug.split('?').next().unwrap().to_string(),
                                 )
-                            }),
-                    )
-                } else {
-                    None
-                }
-                .flatten()
-            })
-            .unwrap()
+                            })
+                    })
+            } else {
+                None
+            }
+            .flatten()
+        })
     })
 }
 
@@ -88,11 +85,11 @@ pub(super) fn send_simkl_request(
         if headers.is_some() {
             request = request.headers(headers.cloned().unwrap());
         }
-        if query.is_some() {
-            request = request.query(&query.unwrap());
+        if let Some(query) = query {
+            request = request.query(query);
         }
-        if body.is_some() {
-            request = request.json(&body.clone().unwrap());
+        if let Some(body) = body {
+            request = request.json(body);
         }
 
         let response = request.send()?;

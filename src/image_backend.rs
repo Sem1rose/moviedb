@@ -211,7 +211,7 @@ impl RatatuiImage {
                                 _ => Ok(false),
                             };
 
-                            tx_main.send((image_id, result.map(|x| Either::Right(x))))
+                            tx_main.send((image_id, result.map(Either::Right)))
                         });
                     }
                     Actions::Resize(id, new_sizes) => {
@@ -436,10 +436,8 @@ impl RatatuiImage {
                 }
             }
         } else {
-            let (obsructed, unobstructed): (
-                Vec<&(ImageID, Rect, Option<SignedPosition>)>,
-                Vec<&(ImageID, Rect, Option<SignedPosition>)>,
-            ) = self
+            type ShutUpClippy = (ImageID, Rect, Option<SignedPosition>);
+            let (obsructed, unobstructed): (Vec<&ShutUpClippy>, Vec<&ShutUpClippy>) = self
                 .draw_queue
                 .iter()
                 .partition(|x| self.overlay_areas.iter().any(|y| y.intersects(x.1)));

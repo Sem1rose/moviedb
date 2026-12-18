@@ -27,6 +27,7 @@ use crate::sources::{
         self,
         smo::{HistoryItem as PunchPlayHistoryItem, MovieDetails as PunchPlayMovieDetails},
     },
+    simkl::movie::smo::MovieDetails as SimklMovieDetails,
     tmdb::{
         self,
         smo::{MovieDetails as TMDBMovieDetails, Person as TMDBPerson},
@@ -76,10 +77,11 @@ fn set_panic_hook() {
 }
 
 pub struct MovieDetailsResponse {
-    pub tmdb:       Option<TMDBMovieDetails>,
-    pub trakt:      Option<TraktMovieDetails>,
+    pub tmdb: Option<TMDBMovieDetails>,
+    pub trakt: Option<TraktMovieDetails>,
+    pub simkl: Option<SimklMovieDetails>,
     pub punch_play: Option<PunchPlayMovieDetails>,
-    pub omdb:       Option<OMDBMovieDetails>,
+    pub omdb: Option<OMDBMovieDetails>,
 }
 
 #[allow(clippy::upper_case_acronyms)]
@@ -114,19 +116,19 @@ where
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct ListItem {
-    pub id:       u64,
+    pub id: u64,
     pub added_at: DateTime<Utc>,
 }
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 pub struct List {
-    pub id:       ListID,
-    pub temp:     Option<bool>,
-    pub name:     String,
+    pub id: ListID,
+    pub temp: Option<bool>,
+    pub name: String,
     #[serde(
         deserialize_with = "indexmap_deserializer",
         serialize_with = "indexmap_serializer"
     )]
-    pub items:    FxIndexMap<u64, ListItem>,
+    pub items: FxIndexMap<u64, ListItem>,
     pub readonly: bool,
 }
 impl List {
@@ -141,7 +143,7 @@ impl List {
                     (x.media_type.as_ref().unwrap() == "movie").then_some((
                         x.id,
                         ListItem {
-                            id:       x.id,
+                            id: x.id,
                             added_at: DateTime::<Utc>::MIN_UTC,
                         },
                     ))
@@ -160,14 +162,16 @@ impl List {
             items: value
                 .items
                 .iter()
-                .map(|x| {
-                    (
-                        x.movie.ids.tmdb,
-                        ListItem {
-                            id:       x.movie.ids.tmdb,
-                            added_at: x.added_at,
-                        },
-                    )
+                .filter_map(|x| {
+                    x.movie.ids.tmdb.map(|tmdb_id| {
+                        (
+                            tmdb_id,
+                            ListItem {
+                                id: tmdb_id,
+                                added_at: x.added_at,
+                            },
+                        )
+                    })
                 })
                 .collect(),
             readonly,
@@ -187,7 +191,7 @@ impl List {
                     (x.item_type == "movie").then_some((
                         x.tmdb_id,
                         ListItem {
-                            id:       x.tmdb_id,
+                            id: x.tmdb_id,
                             added_at: x.added_at.unwrap_or(DateTime::<Utc>::MIN_UTC),
                         },
                     ))
@@ -210,7 +214,7 @@ impl List {
                     (
                         x.id,
                         ListItem {
-                            id:       x.id,
+                            id: x.id,
                             added_at: x
                                 .release_date
                                 .unwrap_or(NaiveDate::MIN)
@@ -274,12 +278,12 @@ pub enum RatingSource {
 
 #[derive(Serialize, Clone, Copy, Deserialize, Debug, Default)]
 pub struct ExternalRatings {
-    pub imdb:       (f64, u64),
+    pub imdb: (f64, u64),
     pub letterboxd: (f64, u64),
-    pub trakt:      (u64, u64),
-    pub tmdb:       (f64, u64),
-    pub popcorn:    (u64, u64),
-    pub tomatoes:   (u64, u64),
+    pub trakt: (u64, u64),
+    pub tmdb: (f64, u64),
+    pub popcorn: (u64, u64),
+    pub tomatoes: (u64, u64),
 }
 
 #[derive(Clone, EnumDiscriminants, Debug)]
@@ -343,23 +347,23 @@ macro_rules! pop_criterion(
 #[derive(Serialize, Clone, Deserialize, Debug)]
 pub struct HistoryEntry {
     #[serde(alias = "watched_at")]
-    pub date:   DateTime<Utc>,
+    pub date: DateTime<Utc>,
     pub rating: f64,
-    pub note:   Option<String>,
+    pub note: Option<String>,
 }
 #[derive(Serialize, Clone, Deserialize, Debug, Default)]
 pub struct Entry {
     pub movie_id: u64,
-    pub history:  Vec<HistoryEntry>,
+    pub history: Vec<HistoryEntry>,
 }
 impl From<PunchPlayHistoryItem> for Entry {
     fn from(value: PunchPlayHistoryItem) -> Self {
         Entry {
             movie_id: value.tmdb_id,
-            history:  vec![HistoryEntry {
-                date:   value.watched_at,
+            history: vec![HistoryEntry {
+                date: value.watched_at,
                 rating: value.rating.unwrap() as f64,
-                note:   None,
+                note: None,
             }],
         }
     }
@@ -415,16 +419,16 @@ impl Entry {
                 let b = &self.history[i + 1];
                 if b.date - a.date <= TimeDelta::days(1) {
                     new_history.push(HistoryEntry {
-                        date:   a.date,
+                        date: a.date,
                         rating: a.rating.max(b.rating),
-                        note:   None,
+                        note: None,
                     });
                     i += 1;
                 } else {
                     new_history.push(HistoryEntry {
-                        date:   a.date,
+                        date: a.date,
                         rating: a.rating,
-                        note:   None,
+                        note: None,
                     });
                 }
 
@@ -450,28 +454,28 @@ impl Entry {
 
 #[derive(Serialize, Clone, Deserialize, Debug)]
 pub struct Role {
-    pub id:               u64,
+    pub id: u64,
     pub job_or_character: String,
 }
 #[derive(Serialize, Clone, Deserialize, Debug)]
 pub struct Person {
-    pub id:     u64,
+    pub id: u64,
     pub gender: usize,
-    pub name:   String,
+    pub name: String,
 }
 impl From<&TMDBPerson> for Person {
     fn from(value: &TMDBPerson) -> Self {
         Self {
-            id:     value.id,
+            id: value.id,
             gender: value.gender,
-            name:   value.name.clone(),
+            name: value.name.clone(),
         }
     }
 }
 #[derive(Serialize, Clone, Deserialize, Debug)]
 pub struct Collection {
-    pub id:    u64,
-    pub name:  String,
+    pub id: u64,
+    pub name: String,
     pub parts: Vec<u64>,
 }
 #[derive(Serialize, Clone, Deserialize, Debug, Default)]
@@ -479,26 +483,50 @@ pub struct Credits {
     pub cast: Vec<Role>,
     pub crew: Vec<Role>,
 }
+#[derive(Serialize, Clone, Deserialize, Debug, Default, PartialEq, Eq)]
+pub struct IDs {
+    pub imdb: Option<String>,
+    pub simkl: Option<u64>,
+    pub trakt: Option<u64>,
+    pub slug: Option<String>,
+}
+#[derive(Serialize, Clone, Copy, Deserialize, Debug, Default, PartialEq, Eq)]
+pub struct TinyIDs {
+    pub tmdb: u64,
+    pub simkl: Option<u64>,
+    pub trakt: Option<u64>,
+}
+impl From<&Movie> for TinyIDs {
+    fn from(value: &Movie) -> Self {
+        TinyIDs {
+            tmdb: value.id,
+            simkl: value.external_ids.simkl,
+            trakt: value.external_ids.trakt,
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Deserialize, Debug, Default)]
 pub struct Movie {
-    pub id:               u64,
-    pub title:            String,
-    pub original_title:   String,
-    pub release_date:     Option<NaiveDate>,
-    pub language:         String,
+    pub id: u64,
+    pub external_ids: IDs,
+    pub title: String,
+    pub original_title: String,
+    pub release_date: Option<NaiveDate>,
+    pub language: String,
     pub external_ratings: ExternalRatings,
-    pub genres:           Vec<String>,
-    pub tmdb_collection:  Option<u64>,
-    pub overview:         String,
-    pub runtime:          u64,
-    pub released:         bool,
-    pub tagline:          String,
-    pub certification:    String,
-    pub origin_country:   String,
-    pub credits:          Credits,
-    pub recommendations:  Vec<u64>,
+    pub genres: Vec<String>,
+    pub tmdb_collection: Option<u64>,
+    pub overview: String,
+    pub runtime: u64,
+    pub released: bool,
+    pub tagline: String,
+    pub certification: String,
+    pub origin_country: String,
+    pub credits: Credits,
+    pub recommendations: Vec<u64>,
 
-    pub override_poster:   Option<String>,
+    pub override_poster: Option<String>,
     pub override_backdrop: Option<String>,
 }
 impl From<TMDBMovieDetails> for Movie {
@@ -517,6 +545,7 @@ impl From<TMDBMovieDetails> for Movie {
         };
         Self {
             id: tmdb_details.id,
+            external_ids: Default::default(),
             title: tmdb_details.title.clone(),
             original_title: tmdb_details.original_title.clone(),
             external_ratings,
@@ -551,7 +580,7 @@ impl From<TMDBMovieDetails> for Movie {
                             .iter()
                             .take(14)
                             .map(|x| Role {
-                                id:               x.id,
+                                id: x.id,
                                 job_or_character: x.character.clone().unwrap_or("Unknown".into()),
                             })
                             .collect()
@@ -570,7 +599,7 @@ impl From<TMDBMovieDetails> for Movie {
                                         .contains(&x.job.as_ref().unwrap().as_str())
                             })
                             .map(|x| Role {
-                                id:               x.id,
+                                id: x.id,
                                 job_or_character: x.job.clone().unwrap(),
                             })
                             .sorted_by_key(|x| {
@@ -591,8 +620,31 @@ impl From<TMDBMovieDetails> for Movie {
 }
 
 impl Movie {
-    pub fn add_trakt_details(&mut self, _trakt_details: TraktMovieDetails) {
-        // info!("{_trakt_details:#?}");
+    pub fn add_trakt_details(&mut self, trakt_details: TraktMovieDetails) {
+        // info!("{trakt_details:#?}");
+        self.external_ids.trakt = Some(trakt_details.ids.trakt);
+        self.external_ids.slug = Some(trakt_details.ids.slug);
+        if self.external_ids.imdb.is_none() && trakt_details.ids.imdb.is_some() {
+            self.external_ids.imdb = trakt_details.ids.imdb;
+        }
+        self.external_ratings.trakt = (
+            trakt_details.rating.unwrap_or(0.0) as u64,
+            trakt_details.votes.unwrap_or(0),
+        );
+
+        if self.certification.is_empty() {
+            if let Some(x) = trakt_details.certification {
+                self.certification = x;
+            }
+        }
+    }
+
+    pub fn add_simkl_details(&mut self, simkl_details: SimklMovieDetails) {
+        // info!("{simkl_details:#?}");
+        self.external_ids.simkl = Some(simkl_details.ids.simkl);
+        if self.external_ids.imdb.is_none() && simkl_details.ids.imdb.is_some() {
+            self.external_ids.imdb = simkl_details.ids.imdb;
+        }
     }
 
     pub fn add_punch_play_details(&mut self, punch_play_details: PunchPlayMovieDetails) {
@@ -659,14 +711,17 @@ impl Movie {
 
     pub fn get_external_rating(&self, source: RatingSource) -> Option<f64> {
         match source {
-            RatingSource::IMDB =>
-                (self.external_ratings.imdb.1 > 0).then_some(self.external_ratings.imdb.0),
+            RatingSource::IMDB => {
+                (self.external_ratings.imdb.1 > 0).then_some(self.external_ratings.imdb.0)
+            }
             RatingSource::Letterboxd => (self.external_ratings.letterboxd.1 > 0)
                 .then_some(self.external_ratings.letterboxd.0),
-            RatingSource::Trakt =>
-                (self.external_ratings.trakt.1 > 0).then_some(self.external_ratings.trakt.0 as f64),
-            RatingSource::TMDB =>
-                (self.external_ratings.tmdb.1 > 0).then_some(self.external_ratings.tmdb.0),
+            RatingSource::Trakt => {
+                (self.external_ratings.trakt.1 > 0).then_some(self.external_ratings.trakt.0 as f64)
+            }
+            RatingSource::TMDB => {
+                (self.external_ratings.tmdb.1 > 0).then_some(self.external_ratings.tmdb.0)
+            }
             RatingSource::Popcorn => (self.external_ratings.popcorn.1 > 0)
                 .then_some(self.external_ratings.popcorn.0 as f64),
             RatingSource::Tomatoes => (self.external_ratings.tomatoes.1 > 0)
@@ -724,6 +779,7 @@ impl std::cmp::PartialEq<Movie> for Movie {
     }
 }
 
+#[allow(clippy::upper_case_acronyms)]
 #[derive(Debug, Clone, Copy, EnumIter, AsRefStr, PartialEq, Eq, Hash)]
 pub enum SyncSource {
     TMDB,
@@ -735,36 +791,37 @@ pub enum SyncSource {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SyncItem {
     AddToWatched {
-        movie_id: u64,
-        date:     DateTime<Utc>,
-        rating:   f64,
+        movie_ids: TinyIDs,
+        date: DateTime<Utc>,
+        rating: f64,
     },
     AddToList {
-        list:     ListID,
-        date:     DateTime<Utc>,
-        movie_id: u64,
+        movie_ids: TinyIDs,
+        date: DateTime<Utc>,
+        list: ListID,
     },
     AddPlay {
-        movie_id: u64,
-        date:     DateTime<Utc>,
-        rating:   f64,
+        movie_ids: TinyIDs,
+        date: DateTime<Utc>,
+        rating: f64,
     },
     EditPlay {
-        movie_id: u64,
-        from:     DateTime<Utc>,
-        to:       DateTime<Utc>,
-        rating:   f64,
+        movie_ids: TinyIDs,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        rating: f64,
     },
     RemovePlay {
-        movie_id: u64,
-        date:     DateTime<Utc>,
+        movie_ids: TinyIDs,
+        date: DateTime<Utc>,
+        prev_play_if_latest: Option<(DateTime<Utc>, f64)>,
     },
     RemoveFromWatched {
-        movie_id: u64,
+        movie_ids: TinyIDs,
     },
     RemoveFromList {
-        list:     ListID,
-        movie_id: u64,
+        movie_ids: TinyIDs,
+        list: ListID,
     },
 }
 
@@ -772,19 +829,28 @@ impl Eq for SyncItem {}
 impl Hash for SyncItem {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
-            SyncItem::AddToWatched { movie_id, date, .. } => (movie_id, date).hash(state),
+            SyncItem::AddToWatched {
+                movie_ids, date, ..
+            } => (movie_ids.tmdb, date).hash(state),
             SyncItem::AddToList {
                 list,
                 date,
-                movie_id,
-            } => (list, movie_id, date).hash(state),
-            SyncItem::AddPlay { movie_id, date, .. } => (movie_id, date).hash(state),
+                movie_ids,
+            } => (movie_ids.tmdb, list, date).hash(state),
+            SyncItem::AddPlay {
+                movie_ids, date, ..
+            } => (movie_ids.tmdb, date).hash(state),
             SyncItem::EditPlay {
-                movie_id, from, to, ..
-            } => (movie_id, from, to).hash(state),
-            SyncItem::RemovePlay { movie_id, date } => (movie_id, date).hash(state),
-            SyncItem::RemoveFromWatched { movie_id } => movie_id.hash(state),
-            SyncItem::RemoveFromList { list, movie_id } => (list, movie_id).hash(state),
+                movie_ids,
+                from,
+                to,
+                ..
+            } => (movie_ids.tmdb, from, to).hash(state),
+            SyncItem::RemovePlay {
+                movie_ids, date, ..
+            } => (movie_ids.tmdb, date).hash(state),
+            SyncItem::RemoveFromWatched { movie_ids } => movie_ids.tmdb.hash(state),
+            SyncItem::RemoveFromList { list, movie_ids } => (movie_ids.tmdb, list).hash(state),
         }
     }
 }
@@ -792,13 +858,13 @@ impl Hash for SyncItem {
 impl SyncItem {
     pub fn movie_id(&self) -> u64 {
         match self {
-            SyncItem::AddToWatched { movie_id, .. } => *movie_id,
-            SyncItem::AddToList { movie_id, .. } => *movie_id,
-            SyncItem::AddPlay { movie_id, .. } => *movie_id,
-            SyncItem::EditPlay { movie_id, .. } => *movie_id,
-            SyncItem::RemovePlay { movie_id, .. } => *movie_id,
-            SyncItem::RemoveFromWatched { movie_id } => *movie_id,
-            SyncItem::RemoveFromList { list: _, movie_id } => *movie_id,
+            SyncItem::AddToWatched { movie_ids, .. } => movie_ids.tmdb,
+            SyncItem::AddToList { movie_ids, .. } => movie_ids.tmdb,
+            SyncItem::AddPlay { movie_ids, .. } => movie_ids.tmdb,
+            SyncItem::EditPlay { movie_ids, .. } => movie_ids.tmdb,
+            SyncItem::RemovePlay { movie_ids, .. } => movie_ids.tmdb,
+            SyncItem::RemoveFromWatched { movie_ids } => movie_ids.tmdb,
+            SyncItem::RemoveFromList { list: _, movie_ids } => movie_ids.tmdb,
         }
     }
 }

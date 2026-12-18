@@ -22,7 +22,7 @@ use crate::{
     helpers,
     image_backend::RatatuiImage,
     popups::PopupTrait,
-    tokens::{OMDBTokens, PunchPlayTokens, TraktTokens, tmdb_tokens::TMDBTokens},
+    tokens::{OMDBTokens, PunchPlayTokens, SimklTokens, TraktTokens, tmdb_tokens::TMDBTokens},
     types::{Collection, Entry, FxIndexMap, List, Movie, MovieDetailsResponse, Person},
     widgets,
 };
@@ -43,8 +43,9 @@ pub struct FetchMoviesPopup {
     unfetched_movies: Vec<u64>,
 
     tmdb_tokens:       TMDBTokens,
-    punch_play_tokens: PunchPlayTokens,
     trakt_tokens:      TraktTokens,
+    simkl_tokens:      SimklTokens,
+    punch_play_tokens: PunchPlayTokens,
     omdb_tokens:       OMDBTokens,
 
     tx_details_request:  Option<Sender<u64>>,
@@ -64,24 +65,27 @@ impl FetchMoviesPopup {
             channel::<(u64, anyhow::Result<MovieDetailsResponse>)>();
 
         let tmdb_tokens = self.tmdb_tokens.clone();
-        let punch_play_tokens = self.punch_play_tokens.clone();
         let trakt_tokens = self.trakt_tokens.clone();
+        let simkl_tokens = self.simkl_tokens.clone();
+        let punch_play_tokens = self.punch_play_tokens.clone();
         let omdb_tokens = self.omdb_tokens.clone();
         thread::spawn(move || {
             for movie_id in rx_details_request.iter() {
                 let tx_response = tx_details_response.clone();
 
                 let tmdb_tokens = tmdb_tokens.clone();
-                let punch_play_tokens = punch_play_tokens.clone();
                 let trakt_tokens = trakt_tokens.clone();
+                let simkl_tokens = simkl_tokens.clone();
+                let punch_play_tokens = punch_play_tokens.clone();
                 let omdb_tokens = omdb_tokens.clone();
                 thread::spawn(move || {
                     _ = tx_response.send((
                         movie_id,
                         App::fetch_movie_details(
                             tmdb_tokens,
-                            punch_play_tokens,
                             trakt_tokens,
+                            simkl_tokens,
+                            punch_play_tokens,
                             omdb_tokens,
                             movie_id,
                         ),
@@ -175,6 +179,7 @@ impl PopupTrait for FetchMoviesPopup {
 
                         let tmdb_movie_details = movie_details.tmdb.take().unwrap();
                         let trakt_movie_details = movie_details.trakt.take();
+                        let simkl_movie_details = movie_details.simkl.take();
                         let punch_play_movie_details = movie_details.punch_play.take();
                         let omdb_movie_details = movie_details.omdb.take();
                         if let Some(credits) = tmdb_movie_details.credits.as_ref() {
@@ -218,6 +223,9 @@ impl PopupTrait for FetchMoviesPopup {
                         let mut movie = Movie::from(tmdb_movie_details);
                         if let Some(trakt_details) = trakt_movie_details {
                             movie.add_trakt_details(trakt_details);
+                        }
+                        if let Some(simkl_details) = simkl_movie_details {
+                            movie.add_simkl_details(simkl_details);
                         }
                         if let Some(punch_play_details) = punch_play_movie_details {
                             movie.add_punch_play_details(punch_play_details);

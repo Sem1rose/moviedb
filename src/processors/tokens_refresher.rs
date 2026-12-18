@@ -175,15 +175,13 @@ impl ProcessorTrait for TokensRefresherProcessor {
             return;
         }
 
-        if !self.skipped.contains(&Tokens::PunchPlay) {
-            if self.punch_play_tokens.should_refresh_tokens() {
-                self.refresh_tokens(Tokens::PunchPlay);
-            }
+        if !self.skipped.contains(&Tokens::PunchPlay)
+            && self.punch_play_tokens.should_refresh_tokens()
+        {
+            self.refresh_tokens(Tokens::PunchPlay);
         }
-        if !self.skipped.contains(&Tokens::Trakt) {
-            if self.trakt_tokens.should_refresh_tokens() {
-                self.refresh_tokens(Tokens::Trakt);
-            }
+        if !self.skipped.contains(&Tokens::Trakt) && self.trakt_tokens.should_refresh_tokens() {
+            self.refresh_tokens(Tokens::Trakt);
         }
 
         if self.errored.is_empty() {

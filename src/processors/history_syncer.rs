@@ -22,15 +22,17 @@ use crate::{
     processors::{Processor, ProcessorDiscriminants, ProcessorTrait},
     sources::{punch_play, simkl, tmdb, trakt},
     tokens::{PunchPlayTokens, SimklTokens, TraktTokens, tmdb_tokens::TMDBTokens},
-    types::{SyncItem, SyncSource},
+    types::{SyncItem, SyncSource, TinyIDs},
     widgets::{self, Action, ActionType},
 };
+
+type SyncContext = (SyncItem, SyncSource);
 
 #[derive(Default)]
 pub struct HistorySyncerProcessor {
     item:        usize,
     initialized: bool,
-    processing:  FxHashSet<(SyncItem, SyncSource)>,
+    processing:  FxHashSet<SyncContext>,
     pub idle:    bool,
 
     tmdb_status:       Option<bool>,
@@ -38,9 +40,9 @@ pub struct HistorySyncerProcessor {
     simkl_status:      Option<bool>,
     punch_play_status: Option<bool>,
 
-    errors:           Vec<(SyncItem, SyncSource, String)>,
-    tx_sync_request:  Option<Sender<(SyncItem, SyncSource)>>,
-    rx_sync_response: Option<Receiver<(SyncItem, SyncSource, anyhow::Result<Response>)>>,
+    errors:           Vec<(SyncContext, String)>,
+    tx_sync_request:  Option<Sender<SyncContext>>,
+    rx_sync_response: Option<Receiver<(SyncContext, Option<anyhow::Result<Response>>)>>,
 }
 
 impl HistorySyncerProcessor {
@@ -51,9 +53,9 @@ impl HistorySyncerProcessor {
         simkl_tokens: SimklTokens,
         punch_play_tokens: PunchPlayTokens,
     ) -> Self {
-        let (tx_sync_request, rx_sync_request) = channel::<(SyncItem, SyncSource)>();
+        let (tx_sync_request, rx_sync_request) = channel::<SyncContext>();
         let (tx_sync_response, rx_sync_response) =
-            channel::<(SyncItem, SyncSource, anyhow::Result<Response>)>();
+            channel::<(SyncContext, Option<anyhow::Result<Response>>)>();
 
         self.tmdb_status = tmdb_tokens.status;
         self.trakt_status = trakt_tokens.status;
@@ -72,294 +74,344 @@ impl HistorySyncerProcessor {
 
                             match item {
                                 SyncItem::AddToWatched {
-                                    movie_id, rating, ..
+                                    movie_ids, rating, ..
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            tmdb::movie::add_or_edit_rating(
-                                                tmdb_tokens.access_token(),
-                                                movie_id,
-                                                rating.trunc() as usize,
-                                            ),
-                                        ))
+                                        {
+                                            tx_sync_response.send((
+                                                (item, source),
+                                                Some(tmdb::movie::add_or_edit_rating(
+                                                    tmdb_tokens.access_token(),
+                                                    movie_ids.tmdb,
+                                                    rating.trunc() as usize,
+                                                )),
+                                            ))
+                                        }
+                                        .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::AddToList { list, movie_id, .. } => match list {
+                                SyncItem::AddToList {
+                                    list, movie_ids, ..
+                                } => match list {
                                     crate::types::ListID::Watchlist => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                tmdb::movie::add_or_remove_watchlist(
-                                                    tmdb_tokens.access_token(),
-                                                    tmdb_tokens.account_id(),
-                                                    movie_id,
-                                                    true,
-                                                ),
-                                            ))
+                                            {
+                                                tx_sync_response.send((
+                                                    (item, source),
+                                                    Some(tmdb::movie::add_or_remove_watchlist(
+                                                        tmdb_tokens.access_token(),
+                                                        tmdb_tokens.account_id(),
+                                                        movie_ids.tmdb,
+                                                        true,
+                                                    )),
+                                                ))
+                                            }
+                                            .map_err(Box::new)
                                         });
                                     }
                                     crate::types::ListID::TMDB(list_id) => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                tmdb::list::add_item_to_list(
-                                                    tmdb_tokens.access_token(),
-                                                    list_id,
-                                                    movie_id,
-                                                ),
-                                            ))
+                                            {
+                                                tx_sync_response.send((
+                                                    (item, source),
+                                                    Some(tmdb::list::add_item_to_list(
+                                                        tmdb_tokens.access_token(),
+                                                        list_id,
+                                                        movie_ids.tmdb,
+                                                    )),
+                                                ))
+                                            }
+                                            .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                                 SyncItem::AddPlay {
-                                    movie_id, rating, ..
+                                    movie_ids, rating, ..
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            tmdb::movie::add_or_edit_rating(
-                                                tmdb_tokens.access_token(),
-                                                movie_id,
-                                                rating.floor() as usize,
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(tmdb::movie::add_or_edit_rating(
+                                                    tmdb_tokens.access_token(),
+                                                    movie_ids.tmdb,
+                                                    rating.floor() as usize,
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
                                 SyncItem::EditPlay {
-                                    movie_id, rating, ..
+                                    movie_ids, rating, ..
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            tmdb::movie::add_or_edit_rating(
-                                                tmdb_tokens.access_token(),
-                                                movie_id,
-                                                rating.floor() as usize,
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(tmdb::movie::add_or_edit_rating(
+                                                    tmdb_tokens.access_token(),
+                                                    movie_ids.tmdb,
+                                                    rating.floor() as usize,
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::RemovePlay { movie_id, date } => unimplemented!(),
-                                SyncItem::RemoveFromWatched { movie_id } => {
+                                SyncItem::RemovePlay {
+                                    movie_ids,
+                                    date: _,
+                                    prev_play_if_latest,
+                                } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            tmdb::movie::delete_rating(
-                                                tmdb_tokens.access_token(),
-                                                movie_id,
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                if let Some((_, prev_play_rating)) =
+                                                    prev_play_if_latest
+                                                {
+                                                    Some(tmdb::movie::add_or_edit_rating(
+                                                        tmdb_tokens.access_token(),
+                                                        movie_ids.tmdb,
+                                                        prev_play_rating.floor() as usize,
+                                                    ))
+                                                } else {
+                                                    None
+                                                },
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::RemoveFromList { list, movie_id } => match list {
+                                SyncItem::RemoveFromWatched { movie_ids } => {
+                                    thread::spawn(move || {
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(tmdb::movie::delete_rating(
+                                                    tmdb_tokens.access_token(),
+                                                    movie_ids.tmdb,
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::RemoveFromList { list, movie_ids } => match list {
                                     crate::types::ListID::Watchlist => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                tmdb::movie::add_or_remove_watchlist(
-                                                    tmdb_tokens.access_token(),
-                                                    tmdb_tokens.account_id(),
-                                                    movie_id,
-                                                    false,
-                                                ),
-                                            ))
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(tmdb::movie::add_or_remove_watchlist(
+                                                        tmdb_tokens.access_token(),
+                                                        tmdb_tokens.account_id(),
+                                                        movie_ids.tmdb,
+                                                        false,
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
                                     crate::types::ListID::TMDB(list_id) => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                tmdb::list::remove_item_from_list(
-                                                    tmdb_tokens.access_token(),
-                                                    list_id,
-                                                    movie_id,
-                                                ),
-                                            ))
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(tmdb::list::remove_item_from_list(
+                                                        tmdb_tokens.access_token(),
+                                                        list_id,
+                                                        movie_ids.tmdb,
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                             }
                         },
-                    SyncSource::Trakt => {
+                    SyncSource::Trakt =>
                         if trakt_tokens.status.unwrap_or_default() {
                             let tx_sync_response = tx_sync_response.clone();
                             let trakt_tokens = trakt_tokens.clone();
 
                             match item {
                                 SyncItem::AddToWatched {
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            trakt::movie::log_watches(
-                                                trakt_tokens.client_id(),
-                                                trakt_tokens.access_token(),
-                                                vec![(
-                                                    movie_id,
-                                                    Some(rating.trunc() as usize),
-                                                    date,
-                                                )],
-                                            ),
-                                        ))
-                                    });
-                                }
-                                SyncItem::AddToList { list, movie_id, .. } => match list {
-                                    crate::types::ListID::Watchlist => {
-                                        thread::spawn(move || {
-                                            tx_sync_response.send((item, source, {
-                                                trakt::movie::add_movies_to_watchlist(
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(trakt::movie::log_watches(
                                                     trakt_tokens.client_id(),
                                                     trakt_tokens.access_token(),
-                                                    vec![movie_id],
-                                                )
-                                            }))
+                                                    vec![(
+                                                        movie_ids.tmdb,
+                                                        Some(rating.trunc() as usize),
+                                                        date,
+                                                    )],
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::AddToList {
+                                    list, movie_ids, ..
+                                } => match list {
+                                    crate::types::ListID::Watchlist => {
+                                        thread::spawn(move || {
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(trakt::movie::add_movies_to_watchlist(
+                                                        trakt_tokens.client_id(),
+                                                        trakt_tokens.access_token(),
+                                                        vec![movie_ids.tmdb],
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
                                     crate::types::ListID::Trakt(list_id) => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                trakt::list::add_movies_to_list(
-                                                    trakt_tokens.client_id(),
-                                                    trakt_tokens.access_token(),
-                                                    list_id,
-                                                    vec![movie_id],
-                                                ),
-                                            ))
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(trakt::list::add_movies_to_list(
+                                                        trakt_tokens.client_id(),
+                                                        trakt_tokens.access_token(),
+                                                        list_id,
+                                                        vec![movie_ids.tmdb],
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                                 SyncItem::AddPlay {
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            trakt::movie::log_watches(
-                                                trakt_tokens.client_id(),
-                                                trakt_tokens.access_token(),
-                                                vec![(
-                                                    movie_id,
-                                                    Some(rating.floor() as usize),
-                                                    date,
-                                                )],
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(trakt::movie::log_watches(
+                                                    trakt_tokens.client_id(),
+                                                    trakt_tokens.access_token(),
+                                                    vec![(
+                                                        movie_ids.tmdb,
+                                                        Some(rating.floor() as usize),
+                                                        date,
+                                                    )],
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
                                 SyncItem::EditPlay {
-                                    movie_id,
+                                    movie_ids,
                                     from,
                                     to,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            // TODO: cleanup
-                                            'label: {
-                                                if let Err(error) = trakt::movie::modify_watch_date(
-                                                    trakt_tokens.client_id(),
-                                                    trakt_tokens.access_token(),
-                                                    movie_id,
-                                                    from,
-                                                    to,
-                                                ) {
-                                                    break 'label Err(error);
-                                                }
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some((|| {
+                                                    trakt::movie::modify_watch_date(
+                                                        trakt_tokens.client_id(),
+                                                        trakt_tokens.access_token(),
+                                                        movie_ids.tmdb,
+                                                        from,
+                                                        to,
+                                                    )?;
 
-                                                trakt::movie::modify_rating(
+                                                    trakt::movie::modify_rating(
+                                                        trakt_tokens.client_id(),
+                                                        trakt_tokens.access_token(),
+                                                        movie_ids.tmdb,
+                                                        rating.floor() as usize,
+                                                        to,
+                                                    )
+                                                })(
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::RemovePlay {
+                                    movie_ids, date, ..
+                                } => {
+                                    thread::spawn(move || {
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                trakt::movie::delete_movie_watch(
                                                     trakt_tokens.client_id(),
                                                     trakt_tokens.access_token(),
-                                                    movie_id,
-                                                    rating.floor() as usize,
-                                                    to,
+                                                    movie_ids.tmdb,
+                                                    date,
                                                 )
-                                            },
-                                        ))
+                                                .transpose(),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::RemovePlay { movie_id, date } => {
+                                SyncItem::RemoveFromWatched { movie_ids } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            trakt::movie::delete_movie_watch(
-                                                trakt_tokens.client_id(),
-                                                trakt_tokens.access_token(),
-                                                movie_id,
-                                                date,
-                                            ),
-                                        ))
-                                    });
-                                }
-                                SyncItem::RemoveFromWatched { movie_id } => {
-                                    thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            trakt::movie::remove_movies_from_watched(
-                                                trakt_tokens.client_id(),
-                                                trakt_tokens.access_token(),
-                                                vec![movie_id],
-                                            ),
-                                        ))
-                                    });
-                                }
-                                SyncItem::RemoveFromList { list, movie_id } => match list {
-                                    crate::types::ListID::Watchlist => {
-                                        thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                trakt::movie::remove_movies_from_watchlist(
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(trakt::movie::remove_movies_from_watched(
                                                     trakt_tokens.client_id(),
                                                     trakt_tokens.access_token(),
-                                                    vec![movie_id],
-                                                ),
+                                                    vec![movie_ids.tmdb],
+                                                )),
                                             ))
-                                        });
-                                    }
-                                    crate::types::ListID::Trakt(list_id) => {
-                                        thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                trakt::list::remove_movies_from_list(
+                                            .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::RemoveFromList { list, movie_ids } =>
+                                    match list {
+                                        crate::types::ListID::Watchlist => {
+                                            thread::spawn(move || {
+                                                tx_sync_response.send((
+                                                (item,
+                                                source),
+                                                Some(trakt::movie::remove_movies_from_watchlist(
                                                     trakt_tokens.client_id(),
                                                     trakt_tokens.access_token(),
-                                                    list_id,
-                                                    vec![movie_id],
-                                                ),
+                                                    vec![movie_ids.tmdb],
+                                                )),
                                             ))
-                                        });
-                                    }
-                                    _ => (),
-                                },
+                                            .map_err(Box::new)
+                                            });
+                                        }
+                                        crate::types::ListID::Trakt(list_id) => {
+                                            thread::spawn(move || {
+                                                tx_sync_response
+                                                    .send((
+                                                        (item, source),
+                                                        Some(trakt::list::remove_movies_from_list(
+                                                            trakt_tokens.client_id(),
+                                                            trakt_tokens.access_token(),
+                                                            list_id,
+                                                            vec![movie_ids.tmdb],
+                                                        )),
+                                                    ))
+                                                    .map_err(Box::new)
+                                            });
+                                        }
+                                        _ => _ = tx_sync_response.send(((item, source), None)),
+                                    },
                             }
-                        }
-                    }
+                        },
                     SyncSource::Simkl =>
                         if simkl_tokens.status.unwrap_or_default() {
                             let tx_sync_response = tx_sync_response.clone();
@@ -367,118 +419,165 @@ impl HistorySyncerProcessor {
 
                             match item {
                                 SyncItem::AddToWatched {
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            simkl::movie::log_watched(
-                                                simkl_tokens.access_token(),
-                                                simkl_tokens.client_id(),
-                                                simkl_tokens.app_name(),
-                                                simkl_tokens.app_version(),
-                                                &[(movie_id, rating.trunc() as usize, date)],
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(simkl::movie::log_watched(
+                                                    simkl_tokens.access_token(),
+                                                    simkl_tokens.client_id(),
+                                                    simkl_tokens.app_name(),
+                                                    simkl_tokens.app_version(),
+                                                    &[(
+                                                        movie_ids.tmdb,
+                                                        rating.trunc() as usize,
+                                                        date,
+                                                    )],
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
                                 SyncItem::AddToList {
                                     list,
                                     date,
-                                    movie_id,
+                                    movie_ids,
                                 } => match list {
                                     crate::types::ListID::Watchlist => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                simkl::movie::add_movies_to_watchlist(
-                                                    simkl_tokens.access_token(),
-                                                    simkl_tokens.client_id(),
-                                                    simkl_tokens.app_name(),
-                                                    simkl_tokens.app_version(),
-                                                    &[(movie_id, date)],
-                                                ),
-                                            ))
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(simkl::movie::add_movies_to_watchlist(
+                                                        simkl_tokens.access_token(),
+                                                        simkl_tokens.client_id(),
+                                                        simkl_tokens.app_name(),
+                                                        simkl_tokens.app_version(),
+                                                        &[(movie_ids.tmdb, date)],
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                                 SyncItem::AddPlay {
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            simkl::movie::edit_watched(
-                                                simkl_tokens.access_token(),
-                                                simkl_tokens.client_id(),
-                                                simkl_tokens.app_name(),
-                                                simkl_tokens.app_version(),
-                                                &[(movie_id, rating.trunc() as usize, date)],
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(simkl::movie::edit_watched(
+                                                    simkl_tokens.access_token(),
+                                                    simkl_tokens.client_id(),
+                                                    simkl_tokens.app_name(),
+                                                    simkl_tokens.app_version(),
+                                                    &[(
+                                                        movie_ids.tmdb,
+                                                        rating.trunc() as usize,
+                                                        date,
+                                                    )],
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
                                 SyncItem::EditPlay {
-                                    movie_id,
+                                    movie_ids,
                                     from: _from,
                                     to,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            simkl::movie::edit_watched(
-                                                simkl_tokens.access_token(),
-                                                simkl_tokens.client_id(),
-                                                simkl_tokens.app_name(),
-                                                simkl_tokens.app_version(),
-                                                &[(movie_id, rating.trunc() as usize, to)],
-                                            ),
-                                        ))
-                                    });
-                                }
-                                SyncItem::RemovePlay { movie_id, date } => unimplemented!(),
-                                SyncItem::RemoveFromWatched { movie_id } => {
-                                    thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            simkl::movie::remove_movies_history_or_from_watchlist(
-                                                simkl_tokens.access_token(),
-                                                simkl_tokens.client_id(),
-                                                simkl_tokens.app_name(),
-                                                simkl_tokens.app_version(),
-                                                &[movie_id],
-                                            ),
-                                        ))
-                                    });
-                                }
-                                SyncItem::RemoveFromList { list, movie_id } => match list {
-                                    crate::types::ListID::Watchlist => {
-                                        thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                simkl::movie::remove_movies_history_or_from_watchlist(
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(simkl::movie::edit_watched(
                                                     simkl_tokens.access_token(),
                                                     simkl_tokens.client_id(),
                                                     simkl_tokens.app_name(),
                                                     simkl_tokens.app_version(),
-                                                    &[movie_id]
-                                                )
+                                                    &[(
+                                                        movie_ids.tmdb,
+                                                        rating.trunc() as usize,
+                                                        to,
+                                                    )],
+                                                )),
                                             ))
+                                            .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::RemovePlay {
+                                    movie_ids,
+                                    date: _,
+                                    prev_play_if_latest,
+                                } => {
+                                    thread::spawn(move || {
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                if let Some((prev_play_date, prev_play_rating)) =
+                                                    prev_play_if_latest
+                                                {
+                                                    Some(simkl::movie::edit_watched(
+                                                        simkl_tokens.access_token(),
+                                                        simkl_tokens.client_id(),
+                                                        simkl_tokens.app_name(),
+                                                        simkl_tokens.app_version(),
+                                                        &[(
+                                                            movie_ids.tmdb,
+                                                            prev_play_rating.trunc() as usize,
+                                                            prev_play_date,
+                                                        )],
+                                                    ))
+                                                } else {
+                                                    None
+                                                },
+                                            ))
+                                            .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::RemoveFromWatched { movie_ids } => {
+                                    thread::spawn(move || {
+                                        tx_sync_response.send((
+                                            (item,
+                                            source),
+                                            Some(simkl::movie::remove_movies_history_or_from_watchlist(
+                                                simkl_tokens.access_token(),
+                                                simkl_tokens.client_id(),
+                                                simkl_tokens.app_name(),
+                                                simkl_tokens.app_version(),
+                                                &[movie_ids.tmdb],
+                                            )),
+                                        ))
+                                        .map_err(Box::new)
+                                    });
+                                }
+                                SyncItem::RemoveFromList { list, movie_ids } => match list {
+                                    crate::types::ListID::Watchlist => {
+                                        thread::spawn(move || {
+                                            tx_sync_response.send((
+                                                (item,
+                                                source),
+                                                Some(simkl::movie::remove_movies_history_or_from_watchlist(
+                                                    simkl_tokens.access_token(),
+                                                    simkl_tokens.client_id(),
+                                                    simkl_tokens.app_name(),
+                                                    simkl_tokens.app_version(),
+                                                    &[movie_ids.tmdb]
+                                                ))
+                                            ))
+                                            .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                             }
                         },
@@ -490,93 +589,88 @@ impl HistorySyncerProcessor {
 
                             match item {
                                 SyncItem::AddToWatched {
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((item, source, 'label: {
-                                            let response = punch_play::movie::log_watch(
-                                                punch_play_tokens.access_token(),
-                                                movie_id,
-                                                Some(date),
-                                            );
-                                            if response.is_err()
-                                                || (!response
-                                                    .as_ref()
-                                                    .unwrap()
-                                                    .status()
-                                                    .is_success()
-                                                    && response.as_ref().unwrap().status() != 409)
-                                            {
-                                                break 'label response;
-                                            }
-
-                                            let response = punch_play::movie::add_or_edit_rating(
-                                                punch_play_tokens.access_token(),
-                                                movie_id,
-                                                Some(rating.trunc() as usize),
-                                                Some(date),
-                                            );
-                                            if response.is_err()
-                                                || !response.as_ref().unwrap().status().is_success()
-                                            {
-                                                break 'label response;
-                                            }
-
-                                            if punch_play_watchlist_id.is_none() {
-                                                if let Ok(Some(watchlist_id)) =
-                                                    punch_play::list::get_user_lists(
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some((|| {
+                                                    let response = punch_play::movie::log_watch(
                                                         punch_play_tokens.access_token(),
-                                                    )
-                                                    .map(|y| {
-                                                        y.into_iter()
-                                                            .find(|x| x.is_watchlist)
-                                                            .map(|x| x.id)
-                                                    })
-                                                {
-                                                    punch_play_watchlist_id = Some(watchlist_id);
-                                                }
-                                            }
-                                            if let Some(&watchlist_id) =
-                                                punch_play_watchlist_id.as_ref()
-                                            {
-                                                _ = punch_play::list::remove_id_from_list(
-                                                    punch_play_tokens.access_token(),
-                                                    watchlist_id,
-                                                    movie_id,
-                                                );
-                                            }
+                                                        movie_ids.tmdb,
+                                                        Some(date),
+                                                    )?;
+                                                    if !response.status().is_success()
+                                                        && response.status() != 409
+                                                    {
+                                                        return Ok(response);
+                                                    }
 
-                                            response
-                                        }))
+                                                    // let response =
+                                                    punch_play::movie::add_or_edit_rating(
+                                                        punch_play_tokens.access_token(),
+                                                        movie_ids.tmdb,
+                                                        Some(rating.trunc() as usize),
+                                                        Some(date),
+                                                    )
+                                                    // )?;
+                                                    // if !response
+                                                    //         .status()
+                                                    //         .is_success()
+                                                    // {
+                                                    //     return Ok(response);
+                                                    // }
+
+                                                    // if punch_play_watchlist_id.is_none() {
+                                                    //     if let Ok(Some(watchlist_id)) =
+                                                    //         punch_play::list::get_user_lists(
+                                                    //             punch_play_tokens.access_token(),
+                                                    //         )
+                                                    //         .map(|y| {
+                                                    //             y.into_iter()
+                                                    //                 .find(|x| x.is_watchlist)
+                                                    //                 .map(|x| x.id)
+                                                    //         })
+                                                    //     {
+                                                    //         punch_play_watchlist_id =
+                                                    //             Some(watchlist_id);
+                                                    //     }
+                                                    // }
+                                                    // if let Some(&watchlist_id) =
+                                                    //     punch_play_watchlist_id.as_ref()
+                                                    // {
+                                                    //     _ = punch_play::list::remove_id_from_list(
+                                                    //         punch_play_tokens.access_token(),
+                                                    //         watchlist_id,
+                                                    //         movie_id,
+                                                    //     );
+                                                    // }
+
+                                                    // response
+                                                })(
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::AddToList { list, movie_id, .. } => match list {
+                                SyncItem::AddToList {
+                                    list, movie_ids, ..
+                                } => match list {
                                     crate::types::ListID::Watchlist => {
                                         thread::spawn(move || {
                                             tx_sync_response.send((
-                                                item,
-                                                source,
-                                                'label: {
+                                                (item,
+                                                source),
+                                                Some((|| {
                                                     if punch_play_watchlist_id.is_none() {
-                                                        match
-                                                            punch_play::list::get_user_lists(
+                                                        punch_play_watchlist_id = punch_play::list::get_user_lists(
                                                                 punch_play_tokens.access_token(),
-                                                            )
-                                                            .map(|y| {
-                                                                y.into_iter()
-                                                                    .find(|x| x.is_watchlist)
-                                                                    .map(|x| x.id)
-                                                            })
-                                                        {
-                                                            Ok(watchlist_id) => {
-                                                                punch_play_watchlist_id = watchlist_id;
-                                                            }
-                                                            Err(error) => {
-                                                                break 'label Err(error);
-                                                            }
-                                                        }
+                                                            )?
+                                                            .into_iter()
+                                                            .find_map(|x| if x.is_watchlist {Some(x.id)} else {None});
                                                     }
 
                                                     if let Some(&watchlist_id) =
@@ -586,135 +680,129 @@ impl HistorySyncerProcessor {
                                                             punch_play_tokens.access_token(),
                                                             watchlist_id,
                                                             "movie",
-                                                            movie_id
+                                                            movie_ids.tmdb
                                                         )
                                                     } else {
                                                         Err(anyhow!("Punchplay: unable to find the watchlist's list_id"))
                                                     }
-                                                },
+                                                })()),
                                             ))
+                                            .map_err(Box::new)
                                         });
                                     }
                                     crate::types::ListID::PunchPlay(list_id) => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                punch_play::list::add_item_to_list(
-                                                    punch_play_tokens.access_token(),
-                                                    list_id,
-                                                    "movie",
-                                                    movie_id,
-                                                ),
-                                            ))
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(punch_play::list::add_item_to_list(
+                                                        punch_play_tokens.access_token(),
+                                                        list_id,
+                                                        "movie",
+                                                        movie_ids.tmdb,
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                                 SyncItem::AddPlay {
-                                    movie_id,
+                                    movie_ids,
                                     date,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((item, source, {
-                                            let response = punch_play::movie::log_watch(
-                                                punch_play_tokens.access_token(),
-                                                movie_id,
-                                                Some(date),
-                                            );
-                                            match response {
-                                                Ok(response) =>
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some((|| {
+                                                    let response = punch_play::movie::log_watch(
+                                                        punch_play_tokens.access_token(),
+                                                        movie_ids.tmdb,
+                                                        Some(date),
+                                                    )?;
                                                     if !response.status().is_success() {
                                                         Ok(response)
                                                     } else {
-                                                        let response =
-                                                            punch_play::movie::add_or_edit_rating(
-                                                                punch_play_tokens.access_token(),
-                                                                movie_id,
-                                                                Some(rating.floor() as usize),
-                                                                Some(date),
-                                                            );
-
-                                                        response
-                                                    },
-                                                err @ _ => err,
-                                            }
-                                        }))
+                                                        punch_play::movie::add_or_edit_rating(
+                                                            punch_play_tokens.access_token(),
+                                                            movie_ids.tmdb,
+                                                            Some(rating.floor() as usize),
+                                                            Some(date),
+                                                        )
+                                                    }
+                                                })(
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
                                 SyncItem::EditPlay {
-                                    movie_id,
+                                    movie_ids,
                                     from: _,
                                     to,
                                     rating,
                                 } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((
-                                            item,
-                                            source,
-                                            punch_play::movie::add_or_edit_rating(
-                                                punch_play_tokens.access_token(),
-                                                movie_id,
-                                                Some(rating.floor() as usize),
-                                                Some(to),
-                                            ),
-                                        ))
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some(punch_play::movie::add_or_edit_rating(
+                                                    punch_play_tokens.access_token(),
+                                                    movie_ids.tmdb,
+                                                    Some(rating.floor() as usize),
+                                                    Some(to),
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::RemovePlay { movie_id, date } => unimplemented!(),
-                                SyncItem::RemoveFromWatched { movie_id } => {
+                                SyncItem::RemovePlay {
+                                    movie_ids, date, ..
+                                } => {
+                                    _ = tx_sync_response.send(((item, source), None));
+                                }
+                                SyncItem::RemoveFromWatched { movie_ids } => {
                                     thread::spawn(move || {
-                                        tx_sync_response.send((item, source, {
-                                            let response = punch_play::movie::add_or_edit_rating(
-                                                punch_play_tokens.access_token(),
-                                                movie_id,
-                                                None,
-                                                None,
-                                            );
-                                            match response {
-                                                Ok(response) =>
+                                        tx_sync_response
+                                            .send((
+                                                (item, source),
+                                                Some((|| {
+                                                    let response =
+                                                        punch_play::movie::add_or_edit_rating(
+                                                            punch_play_tokens.access_token(),
+                                                            movie_ids.tmdb,
+                                                            None,
+                                                            None,
+                                                        )?;
                                                     if !response.status().is_success() {
                                                         Ok(response)
                                                     } else {
-                                                        let response =
-                                                            punch_play::movie::clear_history(
-                                                                punch_play_tokens.access_token(),
-                                                                movie_id,
-                                                            );
-
-                                                        response
-                                                    },
-                                                err @ _ => err,
-                                            }
-                                        }))
+                                                        punch_play::movie::clear_history(
+                                                            punch_play_tokens.access_token(),
+                                                            movie_ids.tmdb,
+                                                        )
+                                                    }
+                                                })(
+                                                )),
+                                            ))
+                                            .map_err(Box::new)
                                     });
                                 }
-                                SyncItem::RemoveFromList { list, movie_id } => match list {
+                                SyncItem::RemoveFromList { list, movie_ids } => match list {
                                     crate::types::ListID::Watchlist => {
                                         thread::spawn(move || {
                                             tx_sync_response.send((
-                                                item,
-                                                source,
-                                                'label: {
+                                                (item,
+                                                source),
+                                                Some((|| {
                                                     if punch_play_watchlist_id.is_none() {
-                                                        match
-                                                            punch_play::list::get_user_lists(
+                                                        punch_play_watchlist_id = punch_play::list::get_user_lists(
                                                                 punch_play_tokens.access_token(),
-                                                            )
-                                                            .map(|y| {
-                                                                y.into_iter()
-                                                                    .find(|x| x.is_watchlist)
-                                                                    .map(|x| x.id)
-                                                            })
-                                                        {
-                                                            Ok(watchlist_id) => {
-                                                                punch_play_watchlist_id = watchlist_id;
-                                                            }
-                                                            Err(error) => {
-                                                                break 'label Err(error);
-                                                            }
-                                                        }
+                                                            )?
+                                                            .into_iter()
+                                                            .find_map(|x| if x.is_watchlist {Some(x.id)} else {None});
                                                     }
 
                                                     if let Some(&watchlist_id) =
@@ -723,29 +811,31 @@ impl HistorySyncerProcessor {
                                                         punch_play::list::remove_item_from_list(
                                                             punch_play_tokens.access_token(),
                                                             watchlist_id,
-                                                            movie_id,
+                                                            movie_ids.tmdb,
                                                         )
                                                     } else {
                                                         Err(anyhow!("Punchplay: unable to find the watchlist's list_id"))
                                                     }
-                                                },
+                                                })()),
                                             ))
+                                            .map_err(Box::new)
                                         });
                                     }
                                     crate::types::ListID::PunchPlay(list_id) => {
                                         thread::spawn(move || {
-                                            tx_sync_response.send((
-                                                item,
-                                                source,
-                                                punch_play::list::remove_item_from_list(
-                                                    punch_play_tokens.access_token(),
-                                                    list_id,
-                                                    movie_id,
-                                                ),
-                                            ))
+                                            tx_sync_response
+                                                .send((
+                                                    (item, source),
+                                                    Some(punch_play::list::remove_item_from_list(
+                                                        punch_play_tokens.access_token(),
+                                                        list_id,
+                                                        movie_ids.tmdb,
+                                                    )),
+                                                ))
+                                                .map_err(Box::new)
                                         });
                                     }
-                                    _ => (),
+                                    _ => _ = tx_sync_response.send(((item, source), None)),
                                 },
                             }
                         }
@@ -799,11 +889,11 @@ impl HistorySyncerProcessor {
                 {
                     continue;
                 }
-                if !self.processing.contains(&(sync_item, source)) {
-                    if tx_sync_request.send((sync_item, source)).is_ok() {
-                        self.processing.insert((sync_item, source));
-                        self.idle = false;
-                    }
+                if !self.processing.contains(&(sync_item, source))
+                    && tx_sync_request.send((sync_item, source)).is_ok()
+                {
+                    self.processing.insert((sync_item, source));
+                    self.idle = false;
                 }
             }
         }
@@ -824,38 +914,49 @@ impl ProcessorTrait for HistorySyncerProcessor {
             [
                 s.as_ref().to_string(),
                 match i {
-                    SyncItem::AddToWatched { movie_id, .. } => {
-                        format!("Adding {movie_id} to watched")
+                    SyncItem::AddToWatched {
+                        movie_ids: TinyIDs { tmdb, .. },
+                        ..
+                    } => {
+                        format!("Adding {tmdb} to watched")
                     }
                     SyncItem::AddToList {
                         list:
                             crate::types::ListID::PunchPlay(list_id)
                             | crate::types::ListID::TMDB(list_id),
-                        movie_id,
+                        movie_ids: TinyIDs { tmdb, .. },
                         ..
-                    } => format!("Adding {movie_id} to list {list_id}"),
+                    } => format!("Adding {tmdb} to list {list_id}"),
                     SyncItem::AddToList {
                         list: crate::types::ListID::Watchlist,
-                        movie_id,
+                        movie_ids: TinyIDs { tmdb, .. },
                         ..
-                    } => format!("Adding {movie_id} to watchlist"),
-                    SyncItem::AddPlay { movie_id, .. } => {
-                        format!("Adding a new play for {movie_id}")
+                    } => format!("Adding {tmdb} to watchlist"),
+                    SyncItem::AddPlay {
+                        movie_ids: TinyIDs { tmdb, .. },
+                        ..
+                    } => {
+                        format!("Adding a new play for {tmdb}")
                     }
-                    SyncItem::EditPlay { movie_id, .. } => format!("Editing {movie_id}"),
-                    SyncItem::RemoveFromWatched { movie_id } => {
-                        format!("Removing {movie_id} from watched")
+                    SyncItem::EditPlay {
+                        movie_ids: TinyIDs { tmdb, .. },
+                        ..
+                    } => format!("Editing {tmdb}"),
+                    SyncItem::RemoveFromWatched {
+                        movie_ids: TinyIDs { tmdb, .. },
+                    } => {
+                        format!("Removing {tmdb} from watched")
                     }
                     SyncItem::RemoveFromList {
                         list:
                             crate::types::ListID::PunchPlay(list_id)
                             | crate::types::ListID::TMDB(list_id),
-                        movie_id,
-                    } => format!("Removing {movie_id} from list {list_id}"),
+                        movie_ids: TinyIDs { tmdb, .. },
+                    } => format!("Removing {tmdb} from list {list_id}"),
                     SyncItem::RemoveFromList {
                         list: crate::types::ListID::Watchlist,
-                        movie_id,
-                    } => format!("Removing {movie_id} from watchlist"),
+                        movie_ids: TinyIDs { tmdb, .. },
+                    } => format!("Removing {tmdb} from watchlist"),
                     _ => String::default(),
                 },
             ]
@@ -867,26 +968,29 @@ impl ProcessorTrait for HistorySyncerProcessor {
             return;
         }
 
-        for (item, source, result) in self.rx_sync_response.as_ref().unwrap().try_iter() {
-            match result {
-                Ok(response) =>
-                    if !response.status().is_success() {
-                        self.errors.push((
-                            item,
-                            source,
-                            format!(
-                                "{} {}",
-                                response.status(),
-                                response
-                                    .json::<Value>()
-                                    .map(|x| x.to_string())
-                                    .unwrap_or_default()
-                            ),
-                        ));
-                    } else {
-                        self.processing.remove(&(item, source));
-                    },
-                Err(error) => self.errors.push((item, source, format!("{:?}", error))),
+        for ((item, source), result) in self.rx_sync_response.as_ref().unwrap().try_iter() {
+            if let Some(result) = result {
+                match result {
+                    Ok(response) =>
+                        if !response.status().is_success() {
+                            self.errors.push((
+                                (item, source),
+                                format!(
+                                    "{} {}",
+                                    response.status(),
+                                    response
+                                        .json::<Value>()
+                                        .map(|x| x.to_string())
+                                        .unwrap_or_default()
+                                ),
+                            ));
+                        } else {
+                            self.processing.remove(&(item, source));
+                        },
+                    Err(error) => self.errors.push(((item, source), format!("{:?}", error))),
+                }
+            } else {
+                self.processing.remove(&(item, source));
             }
         }
 
@@ -905,7 +1009,7 @@ impl ProcessorTrait for HistorySyncerProcessor {
         image_renderer: &mut RatatuiImage,
         event_handler: &mut EventHandler,
     ) {
-        if let Some((item, source, error)) = self.errors.first() {
+        if let Some(((item, source), error)) = self.errors.first() {
             event_handler.clear();
             event_handler.bind_tab((None, None), "Navigate".into(), |app, _| {
                 if let Some(Processor::HistorySyncer(history_syncer_processor)) =
@@ -928,15 +1032,15 @@ impl ProcessorTrait for HistorySyncerProcessor {
                 if let Some(Processor::HistorySyncer(history_syncer_processor)) =
                     app.get_processor_mut(ProcessorDiscriminants::HistorySyncer)
                 {
-                    let (source, item, _) = history_syncer_processor.errors.remove(0);
-                    history_syncer_processor.retry_sync(source, item);
+                    let ((item, source), _) = history_syncer_processor.errors.remove(0);
+                    history_syncer_processor.retry_sync(item, source);
                 }
             });
             event_handler.bind_enter((None, Some(1)), "Skip".into(), |app, _| {
                 if let Some(Processor::HistorySyncer(history_syncer_processor)) =
                     app.get_processor_mut(ProcessorDiscriminants::HistorySyncer)
                 {
-                    let (item, source, _) = history_syncer_processor.errors.remove(0);
+                    let ((item, source), _) = history_syncer_processor.errors.remove(0);
                     history_syncer_processor.processing.remove(&(item, source));
                 }
             });
@@ -988,7 +1092,7 @@ impl ProcessorTrait for HistorySyncerProcessor {
                         if let Some(Processor::HistorySyncer(history_syncer_processor)) =
                             app.get_processor_mut(ProcessorDiscriminants::HistorySyncer)
                         {
-                            let (item, source, _) = history_syncer_processor.errors.remove(0);
+                            let ((item, source), _) = history_syncer_processor.errors.remove(0);
 
                             if i == 0 {
                                 history_syncer_processor.retry_sync(item, source);

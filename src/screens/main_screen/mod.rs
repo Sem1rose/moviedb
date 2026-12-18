@@ -241,13 +241,7 @@ impl MainScreen {
         if matches!(id, ListID::Watched | ListID::All) || self.lists.contains_key(&id) {
             self.selected_list = id;
 
-            if !self
-                .lists
-                .get(&id)
-                .map(|x| x.temp)
-                .flatten()
-                .unwrap_or_default()
-            {
+            if !self.lists.get(&id).and_then(|x| x.temp).unwrap_or_default() {
                 self.lists.retain(|_, v| !v.temp.unwrap_or_default());
             }
 
@@ -425,9 +419,15 @@ impl MainScreen {
                     .movies
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|x| ListItem {
-                        id:       x.show_or_movie.ids.tmdb.unwrap(),
-                        added_at: x.added_to_watchlist_at,
+                    .filter_map(|x| {
+                        x.show_or_movie
+                            .ids
+                            .tmdb
+                            .and_then(|x| x.parse().ok())
+                            .map(|id| ListItem {
+                                id,
+                                added_at: x.added_to_watchlist_at,
+                            })
                     })
                     .collect_vec(),
                     punch_play::movie::get_user_watchlist(punch_play_tokens.access_token())
@@ -1035,6 +1035,7 @@ impl MainScreen {
                                 app.drawer.open_refetch_details_popup(
                                     app.tmdb_tokens.clone(),
                                     app.trakt_tokens.clone(),
+                                    app.simkl_tokens.clone(),
                                     app.punch_play_tokens.clone(),
                                     app.omdb_tokens.clone(),
                                 );
@@ -1098,6 +1099,7 @@ impl MainScreen {
                             app.drawer.open_refetch_details_popup(
                                 app.tmdb_tokens.clone(),
                                 app.trakt_tokens.clone(),
+                                app.simkl_tokens.clone(),
                                 app.punch_play_tokens.clone(),
                                 app.omdb_tokens.clone(),
                             );
@@ -1177,6 +1179,7 @@ impl MainScreen {
                                 app.drawer.open_refetch_details_popup(
                                     app.tmdb_tokens.clone(),
                                     app.trakt_tokens.clone(),
+                                    app.simkl_tokens.clone(),
                                     app.punch_play_tokens.clone(),
                                     app.omdb_tokens.clone(),
                                 );
@@ -1355,6 +1358,7 @@ impl MainScreen {
                         app.drawer.open_refetch_details_popup(
                             app.tmdb_tokens.clone(),
                             app.trakt_tokens.clone(),
+                            app.simkl_tokens.clone(),
                             app.punch_play_tokens.clone(),
                             app.omdb_tokens.clone(),
                         );
@@ -1452,6 +1456,7 @@ impl MainScreen {
                 app.drawer.open_add_movie_popup(
                     app.tmdb_tokens.clone(),
                     app.trakt_tokens.clone(),
+                    app.simkl_tokens.clone(),
                     app.punch_play_tokens.clone(),
                     app.omdb_tokens.clone(),
                     take_rating,

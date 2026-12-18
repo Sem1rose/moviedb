@@ -38,18 +38,17 @@ impl ScrollGallery {
         } else {
             0
         };
-        let selected_row = if self.items_per_row != 0 {
-            self.selected_index / self.items_per_row
-        } else {
-            0
-        };
+        let selected_row = self
+            .selected_index
+            .checked_div(self.items_per_row)
+            .unwrap_or_default();
         if self.selected_index >= num_items {
             self.selected_index = num_items.saturating_sub(1);
-            self.scroll_pos = if self.items_per_row != 0 {
-                (self.selected_index / self.items_per_row).saturating_sub(self.num_visible_rows + 1)
-            } else {
-                0
-            };
+            self.scroll_pos = self
+                .selected_index
+                .checked_div(self.items_per_row)
+                .map(|x| x.saturating_sub(self.num_visible_rows + 1))
+                .unwrap_or_default();
         }
         if self.scroll_pos > num_rows.saturating_sub(self.num_visible_rows) {
             self.scroll_pos = num_rows.saturating_sub(self.num_visible_rows);
@@ -102,11 +101,10 @@ impl ScrollGallery {
         match direction {
             Direction::Up => {
                 self.selected_index = self.selected_index.saturating_sub(self.items_per_row);
-                let selected_row = if self.items_per_row != 0 {
-                    self.selected_index / self.items_per_row
-                } else {
-                    0
-                };
+                let selected_row = self
+                    .selected_index
+                    .checked_div(self.items_per_row)
+                    .unwrap_or_default();
                 if selected_row < self.scroll_pos {
                     self.scroll_pos = selected_row;
                 }
@@ -114,11 +112,10 @@ impl ScrollGallery {
             Direction::Down => {
                 self.selected_index =
                     (self.selected_index + self.items_per_row).min(num_items.saturating_sub(1));
-                let selected_row = if self.items_per_row != 0 {
-                    self.selected_index / self.items_per_row
-                } else {
-                    0
-                };
+                let selected_row = self
+                    .selected_index
+                    .checked_div(self.items_per_row)
+                    .unwrap_or_default();
 
                 if selected_row.saturating_sub(self.scroll_pos) >= self.num_visible_rows {
                     self.scroll_pos = selected_row.saturating_sub(self.num_visible_rows - 1);
@@ -126,11 +123,10 @@ impl ScrollGallery {
             }
             Direction::Right => {
                 self.selected_index = (self.selected_index + 1).min(num_items.saturating_sub(1));
-                let selected_row = if self.items_per_row != 0 {
-                    self.selected_index / self.items_per_row
-                } else {
-                    0
-                };
+                let selected_row = self
+                    .selected_index
+                    .checked_div(self.items_per_row)
+                    .unwrap_or_default();
 
                 if selected_row.saturating_sub(self.scroll_pos) >= self.num_visible_rows {
                     self.scroll_pos = selected_row.saturating_sub(self.num_visible_rows - 1);
@@ -138,11 +134,10 @@ impl ScrollGallery {
             }
             Direction::Left => {
                 self.selected_index = self.selected_index.saturating_sub(1);
-                let selected_row = if self.items_per_row != 0 {
-                    self.selected_index / self.items_per_row
-                } else {
-                    0
-                };
+                let selected_row = self
+                    .selected_index
+                    .checked_div(self.items_per_row)
+                    .unwrap_or_default();
 
                 if selected_row < self.scroll_pos {
                     self.scroll_pos = selected_row;
@@ -163,12 +158,10 @@ impl ScrollGallery {
             if self.alignment_bottom {
                 self.scroll_pos += self.num_visible_rows - num_visible_rows;
             }
-        } else if self.num_visible_rows < num_visible_rows {
-            if self.alignment_bottom {
-                self.scroll_pos = self
-                    .scroll_pos
-                    .saturating_sub(num_visible_rows - self.num_visible_rows);
-            }
+        } else if self.num_visible_rows < num_visible_rows && self.alignment_bottom {
+            self.scroll_pos = self
+                .scroll_pos
+                .saturating_sub(num_visible_rows - self.num_visible_rows);
         }
         self.num_visible_rows = num_visible_rows;
 
@@ -225,7 +218,7 @@ impl ScrollGallery {
                 if index < num_items {
                     let selected = self.selected_index == index;
                     let alternate = (row + j) & 1 == 1;
-                    let num_hidden_lines = self.item_size.height - area.height as u16;
+                    let num_hidden_lines = self.item_size.height - area.height;
                     let buffer_y_negative_offset =
                         if row_is_partially_visible && area.y < num_hidden_lines {
                             -((num_hidden_lines - area.y) as i32)

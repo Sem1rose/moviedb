@@ -132,7 +132,7 @@ pub fn get_rated_movies(access_token: &str) -> anyhow::Result<Vec<HistoryItem>> 
                         })
                     })
                     // .map(|x| x.join().map_err(|_| anyhow!("")).flatten())
-                    .filter_map(|x| x.join().ok().map(|x| x.ok()).flatten())
+                    .filter_map(|x| x.join().ok().and_then(|x| x.ok()))
                     .flatten(),
             );
 

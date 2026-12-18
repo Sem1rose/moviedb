@@ -85,7 +85,8 @@ impl ChangeArtworksPopup {
         let movie_id = self.movie_id;
         let access_token = self.tmdb_access_token.clone();
         thread::spawn(move || {
-            tx_details_response.send(tmdb::movie::get_movie_images(&access_token, movie_id))
+            { tx_details_response.send(tmdb::movie::get_movie_images(&access_token, movie_id)) }
+                .map_err(Box::new)
         });
         self.rx_details_response = Some(rx_details_response);
 
@@ -114,29 +115,19 @@ impl PopupTrait for ChangeArtworksPopup {
                     match result {
                         Ok(images) => {
                             if let Some(backdrop) = self.movie_override_backdrop.take() {
-                                if let Some(position) = images
-                                    .images
-                                    .as_ref()
-                                    .map(|images| {
-                                        images
-                                            .backdrops
-                                            .iter()
-                                            .position(|x| x.file_path == backdrop)
-                                    })
-                                    .flatten()
-                                {
+                                if let Some(position) = images.images.as_ref().and_then(|images| {
+                                    images
+                                        .backdrops
+                                        .iter()
+                                        .position(|x| x.file_path == backdrop)
+                                }) {
                                     self.chosen_backdrop = position + 1;
                                 }
                             }
                             if let Some(poster) = self.movie_override_poster.take() {
-                                if let Some(position) = images
-                                    .images
-                                    .as_ref()
-                                    .map(|images| {
-                                        images.posters.iter().position(|x| x.file_path == poster)
-                                    })
-                                    .flatten()
-                                {
+                                if let Some(position) = images.images.as_ref().and_then(|images| {
+                                    images.posters.iter().position(|x| x.file_path == poster)
+                                }) {
                                     self.chosen_poster = position + 1;
                                 }
                             }
@@ -151,9 +142,14 @@ impl PopupTrait for ChangeArtworksPopup {
                             let movie_id = self.movie_id;
                             let access_token = self.tmdb_access_token.clone();
                             thread::spawn(move || {
-                                thread::sleep(Duration::from_secs(2));
-                                tx_details_response
-                                    .send(tmdb::movie::get_movie_images(&access_token, movie_id))
+                                {
+                                    thread::sleep(Duration::from_secs(2));
+                                    tx_details_response.send(tmdb::movie::get_movie_images(
+                                        &access_token,
+                                        movie_id,
+                                    ))
+                                }
+                                .map_err(Box::new)
                             });
                             self.rx_details_response = Some(rx_details_response);
                         }

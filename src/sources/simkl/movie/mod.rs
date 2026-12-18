@@ -1,5 +1,6 @@
+use anyhow::bail;
 use chrono::{DateTime, TimeDelta, Utc};
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use reqwest::{
     Method,
     blocking::{ClientBuilder, Response},
@@ -8,11 +9,12 @@ use reqwest::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-mod smo;
+pub mod smo;
 
 use smo::MovieDetails;
 
 use super::smo::{Item, WatchlistBucket};
+use crate::sources::simkl::external_to_simkl_id_slug;
 
 pub fn search_movies(
     client_id: &str,
@@ -26,7 +28,7 @@ pub fn search_movies(
 
     super::send_request_deserialized(
         &client,
-        &format!("https://api.simkl.com/search/movie"),
+        "https://api.simkl.com/search/movie",
         Some(&headers),
         None,
         Some(&query),
@@ -38,11 +40,29 @@ pub fn get_movie_details(
     client_id: &str,
     app_name: &str,
     app_version: &str,
-    simkl_id: u64,
+    tmdb_simkl_id: Either<u64, u64>,
 ) -> anyhow::Result<MovieDetails> {
     let client = ClientBuilder::new().build()?;
     let headers = headers!(client_id, app_name, app_version);
     let query = query!(app_name, app_version);
+
+    let simkl_id = match tmdb_simkl_id {
+        Either::Left(tmdb_id) => {
+            if let Some((id, _)) = external_to_simkl_id_slug(
+                client_id,
+                app_name,
+                app_version,
+                &tmdb_id.to_string(),
+                "tmdb",
+                "movie",
+            )? {
+                id
+            } else {
+                bail!("Simkl: Couldn't get simkl id from tmdb id")
+            }
+        }
+        Either::Right(simkl_id) => simkl_id,
+    };
 
     super::send_request_deserialized(
         &client,
@@ -66,7 +86,7 @@ pub fn get_user_watchlist(
 
     super::send_request_deserialized(
         &client,
-        &format!("https://api.simkl.com/sync/all-items/movies/plantowatch"),
+        "https://api.simkl.com/sync/all-items/movies/plantowatch",
         Some(&headers),
         None,
         Some(&query),
@@ -96,7 +116,7 @@ pub fn add_movies_to_watchlist(
     let headers = headers!(client_id, app_name, app_version, access_token: access_token);
     let query = query!(app_name, app_version);
     let body = json!({
-        "movies": ids_added_at.into_iter().map(|&(id, added_at)| WatchlistItem {
+        "movies": ids_added_at.iter().map(|&(id, added_at)| WatchlistItem {
             ids: Id { tmdb: id },
             added_at,
             to: "plantowatch".to_string()
@@ -105,7 +125,7 @@ pub fn add_movies_to_watchlist(
 
     super::send_simkl_request(
         &client,
-        &format!("https://api.simkl.com/sync/add-to-list"),
+        "https://api.simkl.com/sync/add-to-list",
         Some(&headers),
         Some(&body),
         Some(&query),
@@ -132,14 +152,14 @@ pub fn remove_movies_history_or_from_watchlist(
     let headers = headers!(client_id, app_name, app_version, access_token: access_token);
     let query = query!(app_name, app_version);
     let body = json!({
-        "movies": ids.into_iter().map(|&id| WatchlistItem {
+        "movies": ids.iter().map(|&id| WatchlistItem {
             ids: Id { tmdb: id },
         }).collect_vec(),
     });
 
     super::send_simkl_request(
         &client,
-        &format!("https://api.simkl.com/sync/history/remove"),
+        "https://api.simkl.com/sync/history/remove",
         Some(&headers),
         Some(&body),
         Some(&query),
@@ -170,7 +190,7 @@ pub fn log_watched(
     let headers = headers!(client_id, app_name, app_version, access_token: access_token);
     let query = query!(app_name, app_version);
     let body = json!({
-        "movies": items.into_iter().map(|&(id, rating, watched_at)| WatchlistItem {
+        "movies": items.iter().map(|&(id, rating, watched_at)| WatchlistItem {
             ids: Id { tmdb: id },
             watched_at: watched_at.to_utc() + TimeDelta::seconds(1),
             status: "completed".to_string(),
@@ -180,7 +200,7 @@ pub fn log_watched(
 
     super::send_simkl_request(
         &client,
-        &format!("https://api.simkl.com/sync/history"),
+        "https://api.simkl.com/sync/history",
         Some(&headers),
         Some(&body),
         Some(&query),
@@ -219,7 +239,7 @@ pub fn edit_watched(
     let headers = headers!(client_id, app_name, app_version, access_token: access_token);
     let query = query!(app_name, app_version);
     let body = json!({
-        "movies": items.into_iter().map(|&(id, rating, watched_at)| WatchlistItem {
+        "movies": items.iter().map(|&(id, rating, watched_at)| WatchlistItem {
             ids: Id { tmdb: id },
             watched_at: watched_at.to_utc() + TimeDelta::seconds(1),
             status: "completed".to_string(),
@@ -229,7 +249,7 @@ pub fn edit_watched(
 
     super::send_simkl_request(
         &client,
-        &format!("https://api.simkl.com/sync/history"),
+        "https://api.simkl.com/sync/history",
         Some(&headers),
         Some(&body),
         Some(&query),
@@ -258,7 +278,7 @@ pub fn edit_rating(
     let headers = headers!(client_id, app_name, app_version, access_token: access_token);
     let query = query!(app_name, app_version);
     let body = json!({
-        "movies": items.into_iter().map(|&(id, rating)| WatchlistItem {
+        "movies": items.iter().map(|&(id, rating)| WatchlistItem {
             ids: Id { tmdb: id },
             rating,
         }).collect_vec(),
@@ -266,7 +286,7 @@ pub fn edit_rating(
 
     super::send_request_deserialized(
         &client,
-        &format!("https://api.simkl.com/sync/history"),
+        "https://api.simkl.com/sync/history",
         Some(&headers),
         Some(&body),
         Some(&query),

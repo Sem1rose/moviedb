@@ -18,6 +18,7 @@ pub enum Data {
 
 type State = (Option<usize>, Option<usize>);
 type Callback = Box<dyn FnMut(&mut App, Data)>;
+type ImmCallback = Box<dyn FnOnce(&mut App)>;
 
 fn states_equal(current_state: &State, bind_state: &State) -> bool {
     bind_state
@@ -63,7 +64,7 @@ impl Bind {
 
 #[derive(Default)]
 pub struct EventHandler {
-    execute_immediate: Vec<Box<dyn FnOnce(&mut App)>>,
+    execute_immediate: Vec<ImmCallback>,
     mouse_binds:       FxHashMap<(usize, Bind, Rect), Callback>,
     key_binds:         FxHashMap<(Bind, State), (String, Callback)>,
 
@@ -330,8 +331,8 @@ impl EventHandler {
             .collect()
     }
 
-    pub fn get_execute_immediates(&mut self) -> Vec<Box<dyn FnOnce(&mut App)>> {
-        self.execute_immediate.drain(..).collect()
+    pub fn get_execute_immediates(&mut self) -> Vec<ImmCallback> {
+        std::mem::take(&mut self.execute_immediate)
     }
 
     pub fn handle_key_event(
